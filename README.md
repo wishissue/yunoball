@@ -57,7 +57,7 @@
   <tr>
     <td width="25%" align="center"><b>Library</b><br><img src="images/library.png" width="100%" alt="Library"></td>
     <td width="25%" align="center"><b>Settings</b><br><img src="images/settings.png" width="100%" alt="Settings"></td>
-    <td width="25%" align="center"><b>Themes</b><br><img src="images/themes.png" width="100%" alt="Themes"></td>
+   
     <td width="25%" align="center"><b>Sources</b><br><img src="images/sources.png" width="100%" alt="Sources"></td>
   </tr>
 </table>
