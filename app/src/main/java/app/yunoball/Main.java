@@ -1826,9 +1826,6 @@ public class Main extends Activity {
     PackageInstaller pi = getPackageManager().getPackageInstaller();
     for (PackageInstaller.SessionInfo old : pi.getMySessions()) try { pi.abandonSession(old.getSessionId()); } catch (Exception e) { } // an old, forgotten install must never pop up again
     PackageInstaller.SessionParams sp = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-    if (Build.VERSION.SDK_INT >= 31 && installing == null) { // only Yunoball's own updates may go through without another tap
-      try { PackageInstaller.SessionParams.class.getMethod("setRequireUserAction", int.class).invoke(sp, 2); } catch (Exception e) { /* older behaviour: the system asks */ }
-    }
     int id = pi.createSession(sp);
     session = id; lastActive = System.currentTimeMillis();
     try (PackageInstaller.Session s = pi.openSession(id)) {
@@ -1922,7 +1919,7 @@ public class Main extends Activity {
   }
   void selfUpdate(final boolean manual) {
     if (!manual && (!prefs.getBoolean("autocheck", true) || System.currentTimeMillis() - prefs.getLong("selfchk", 0) < 1800000L)) return; // at most every 30 minutes
-    if (!canInstall()) { if (manual) permissionDialog("self", "updates to Yunoball itself"); return; } // never send someone to Settings unasked
+    if (prog.containsKey("self")) return;
     prefs.edit().putLong("selfchk", System.currentTimeMillis()).apply();
     bg.execute(new Runnable() {
       public void run() {
@@ -1934,12 +1931,48 @@ public class Main extends Activity {
           JSONObject apk = null;
           for (int i = 0; as != null && i < as.length(); i++) if (as.getJSONObject(i).getString("name").endsWith(".apk")) { apk = as.getJSONObject(i); break; }
           if (apk == null) return; final JSONObject a = apk; final String tag = r.optString("tag_name");
-          if (!manual && (tag + "").equals(prefs.getString("self_try", "")) && System.currentTimeMillis() - prefs.getLong("self_try_t", 0) < 6 * 3600000L) return; // don't nag after a cancelled install
-          prefs.edit().putString("self_try", tag).putLong("self_try_t", System.currentTimeMillis()).apply(); toast("Updating Yunoball " + tag);
-          dlx.execute(new Runnable() { public void run() { try { pipeline("self", "Yunoball", a.optString("browser_download_url"), a.optString("digest").replace("sha256:", ""), null); } catch (Exception e) { toast("Yunoball update failed: " + e.getMessage()); } } });
+          if (!manual && tag.equals(prefs.getString("self_no", "")) && System.currentTimeMillis() - prefs.getLong("self_no_t", 0) < 86400000L) return; // "Not now" lasts a day
+          ui.post(new Runnable() { public void run() { askSelfUpdate(tag, a); } });
         } catch (Exception e) { if (manual) toast("Could not check."); }
       }
     });
+  }
+
+  AlertDialog selfAsk;
+  /** Yunoball never updates itself without a yes. */
+  void askSelfUpdate(final String tag, final JSONObject a) {
+    if (!resumed || isFinishing() || prog.containsKey("self") || selfAsk != null && selfAsk.isShowing()) return;
+    selfAsk = new AlertDialog.Builder(this, dark ? R.style.DlgDark : R.style.DlgLight).setTitle("Update Yunoball?")
+        .setMessage("Version " + tag.replaceFirst("^[vV]", "") + " is available. Nothing is downloaded unless you choose Update.")
+        .setPositiveButton("Update", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+          if (!canInstall()) { permissionDialog("self", "updates to Yunoball itself"); return; }
+          startSelfUpdate(a); } })
+        .setNegativeButton("Not now", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+          prefs.edit().putString("self_no", tag).putLong("self_no_t", System.currentTimeMillis()).apply(); } })
+        .show();
+  }
+  /** Downloads and installs the update, with a progress window that has a Cancel button. */
+  void startSelfUpdate(final JSONObject a) {
+    if (prog.containsKey("self")) return;
+    cancelled.remove("self"); prog.put("self", -1);
+    final AlertDialog box = new AlertDialog.Builder(this, dark ? R.style.DlgDark : R.style.DlgLight).setTitle("Updating Yunoball")
+        .setMessage("Waiting to download\u2026").setCancelable(false)
+        .setNegativeButton("Cancel", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { cancelled.add("self"); toast("Cancelling\u2026"); } })
+        .show();
+    ui.post(new Runnable() { public void run() {
+      if (!box.isShowing()) return;
+      Integer p = prog.get("self");
+      if (p == null || isFinishing()) { box.dismiss(); return; }
+      box.setMessage(p < 0 ? "Waiting to download\u2026" : p > 100 ? "Installing\u2026" : "Downloading  " + p + "%");
+      ui.postDelayed(this, 300);
+    } });
+    dlx.execute(new Runnable() { public void run() {
+      try {
+        if (cancelled.contains("self")) throw new Exception("cancelled");
+        pipeline("self", "Yunoball", a.optString("browser_download_url"), a.optString("digest").replace("sha256:", ""), null);
+      } catch (Exception e) { if ("cancelled".equals(e.getMessage())) toast("Update cancelled."); else toast("Yunoball update failed: " + e.getMessage()); }
+      finally { prog.remove("self"); cancelled.remove("self"); }
+    } });
   }
 
   // ---------- helpers ----------
