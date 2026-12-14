@@ -1,0 +1,7 @@
+name: Add an app
+description: Free, open-source apps only
+title: "Add app: "
+body:
+  - type: input
+    attributes: {label: "Repository link | Category | tv (optional)", placeholder: "https://github.com/owner/app | Media"}
+    validations: {required: true}

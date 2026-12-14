@@ -1,0 +1,27 @@
+name: Build and release
+# Every push to main builds a signed APK and publishes it as the newest release.
+# Yunoball on phones checks that release each time it opens, downloads it and installs it.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['catalog/**', '**.md', '.github/ISSUE_TEMPLATE/**']
+  workflow_dispatch:
+permissions: {contents: write}
+concurrency: {group: build, cancel-in-progress: false}
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.9'}
+      - env: {KS: '${{ secrets.KEYSTORE_BASE64 }}', KS_PASS: '${{ secrets.KEYSTORE_PASSWORD }}', GH_TOKEN: '${{ github.token }}'}
+        run: |
+          if [ -z "$KS" ] || [ -z "$KS_PASS" ]; then echo "::error::Add the secrets KEYSTORE_BASE64 and KEYSTORE_PASSWORD (see GUIDE.md, step 4)"; exit 1; fi
+          VER="$(tr -d '[:space:]' < VERSION).${GITHUB_RUN_NUMBER}"; CODE=$((2000 + GITHUB_RUN_NUMBER))
+          echo "$KS" | base64 -d > app/release.jks
+          gradle assembleRelease -PverName=$VER -PverCode=$CODE
+          cp app/build/outputs/apk/release/app-release.apk yunoball.apk
+          gh release create "v$VER" yunoball.apk --title "Yunoball $VER" --generate-notes --target "$GITHUB_SHA" --latest

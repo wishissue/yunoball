@@ -1,0 +1,21 @@
+<resources>
+  <!-- Dinoy theme, light. Neutral black and white; the app draws its own surfaces. -->
+  <style name="Y" parent="android:Theme.DeviceDefault.Light.NoActionBar">
+    <item name="android:windowBackground">@color/bg</item>
+    <item name="android:statusBarColor">#00000000</item>
+    <item name="android:navigationBarColor">#00000000</item>
+    <item name="android:colorAccent">#0D0D0D</item>
+    <item name="android:colorPrimary">#0D0D0D</item>
+    <item name="android:windowLightStatusBar">true</item>
+    <item name="android:textColorHighlight">#33000000</item>
+  </style>
+  <style name="DlgLight" parent="android:Theme.DeviceDefault.Light.Dialog.Alert">
+    <item name="android:colorAccent">#0D0D0D</item>
+    <item name="android:colorBackgroundFloating">#FFFFFF</item>
+  </style>
+  <style name="DlgDark" parent="android:Theme.DeviceDefault.Dialog.Alert">
+    <item name="android:colorAccent">#F2F2F2</item>
+    <item name="android:colorBackgroundFloating">#1C1C1C</item>
+  </style>
+  <color name="bg">#FFFFFF</color>
+</resources>

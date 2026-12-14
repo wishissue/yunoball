@@ -1,0 +1,17 @@
+name: Catalog
+on:
+  workflow_dispatch:
+  schedule: [{cron: '17 */6 * * *'}]
+  push: {paths: ['catalog/**']}
+permissions: {contents: write}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 catalog/build.py
+        env: {GITHUB_TOKEN: '${{ github.token }}'}
+      - run: |
+          mkdir out && cp catalog.json out/ && cd out && git init -q -b data && git add . 
+          git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm catalog
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" data

@@ -1,0 +1,20 @@
+name: Approve app
+on: {issues: {types: [labeled]}}
+permissions: {contents: write, issues: write, actions: write}
+jobs:
+  add:
+    if: github.event.label.name == 'approved'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env: {BODY: '${{ github.event.issue.body }}', GH_TOKEN: '${{ github.token }}', N: '${{ github.event.issue.number }}'}
+        run: |
+          python3 - <<'P'
+          import os,re
+          m=re.search(r'^https://(github\.com|gitlab\.com|codeberg\.org)/[\w.\-/]+( *\| *[\w &]+)?( *\| *tv)? *\r?$',os.environ['BODY'],re.M)
+          assert m,'no valid repo line'
+          open('catalog/sources.txt','a').write(m[0].strip()+'\n')
+          P
+          git config user.name bot; git config user.email bot@users.noreply.github.com
+          git commit -am "Add app #$N"; git push
+          gh workflow run catalog.yml; gh issue close $N -c "Added. It appears after the next catalog build."

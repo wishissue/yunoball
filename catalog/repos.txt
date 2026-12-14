@@ -1,0 +1,4 @@
+# F-Droid style repositories, one per line. Earlier lines win duplicates.
+# F-Droid and IzzyOnDroid are switched off for now: the catalog is the Orion Store list
+# (app/src/main/assets/seed.json, made by catalog/seed.py) plus catalog/sources.txt.
+# To bring one back, add its URL here, e.g. https://f-droid.org/repo

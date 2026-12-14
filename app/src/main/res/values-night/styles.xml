@@ -1,0 +1,13 @@
+<resources>
+  <!-- Dinoy theme, dark. -->
+  <style name="Y" parent="android:Theme.DeviceDefault.NoActionBar">
+    <item name="android:windowBackground">@color/bg</item>
+    <item name="android:statusBarColor">#00000000</item>
+    <item name="android:navigationBarColor">#00000000</item>
+    <item name="android:colorAccent">#F2F2F2</item>
+    <item name="android:colorPrimary">#F2F2F2</item>
+    <item name="android:windowLightStatusBar">false</item>
+    <item name="android:textColorHighlight">#44FFFFFF</item>
+  </style>
+  <color name="bg">#000000</color>
+</resources>

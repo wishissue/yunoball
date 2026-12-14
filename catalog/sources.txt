@@ -1,0 +1,9 @@
+# One app per line:  repo link | Category | tv (optional)
+https://github.com/wishissue/WishyClip | Art
+https://github.com/wishissue/wishtube | Media
+https://github.com/wishissue/WishyBrowser | Browser | tv
+https://github.com/wishissue/wishifiles | Files | tv
+https://github.com/TeamNewPipe/NewPipe | Media
+https://github.com/yuliskov/SmartTube | Media | tv
+https://github.com/jellyfin/jellyfin-androidtv | Media | tv | name=Jellyfin for Android TV | pkg=org.jellyfin.androidtv | kw=release
+https://github.com/moonlight-stream/moonlight-android | Games | tv | name=Moonlight | pkg=com.limelight | kw=nonroot

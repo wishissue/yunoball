@@ -1,0 +1,13 @@
+plugins { id 'com.android.application' }
+android {
+  namespace 'app.yunoball'; compileSdk 35
+  defaultConfig { applicationId 'io.github.wishissue.yunoball'; minSdk 24; targetSdk 35
+    versionCode((findProperty('verCode') ?: '2000') as int); versionName findProperty('verName') ?: '0.19.0' }
+  signingConfigs { release { storeFile file('release.jks'); storePassword System.getenv('KS_PASS'); keyAlias 'yunoball'; keyPassword System.getenv('KS_PASS') } }
+  buildTypes { release { minifyEnabled true; signingConfig signingConfigs.release; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt') } }
+}
+// Ship our own app list inside the APK, so it works before (or without) a download.
+def own = "$buildDir/own-assets"
+tasks.register('ownList', Copy) { from '../catalog/sources.txt'; into own }
+android.sourceSets.main.assets.srcDir own
+preBuild.dependsOn 'ownList'

@@ -1,0 +1,13 @@
+<resources>
+  <!-- Rounded dialogs on Android 9+. -->
+  <style name="DlgLight" parent="android:Theme.DeviceDefault.Light.Dialog.Alert">
+    <item name="android:colorAccent">#0D0D0D</item>
+    <item name="android:colorBackgroundFloating">#FFFFFF</item>
+    <item name="android:dialogCornerRadius">28dp</item>
+  </style>
+  <style name="DlgDark" parent="android:Theme.DeviceDefault.Dialog.Alert">
+    <item name="android:colorAccent">#F2F2F2</item>
+    <item name="android:colorBackgroundFloating">#1C1C1C</item>
+    <item name="android:dialogCornerRadius">28dp</item>
+  </style>
+</resources>

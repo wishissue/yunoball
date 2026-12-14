@@ -1,0 +1,7 @@
+build-local/
+*.apk
+*.idsig
+__pycache__/
+test.jks
+*.jks
+KEYSTORE_BASE64.txt
