@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android TV launcher banner (16:9): the smile logo on a white card. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/icon_bg"/>
+    <item android:drawable="@drawable/icon_fg" android:gravity="center" android:width="144dp" android:height="144dp"/>
+</layer-list>

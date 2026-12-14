@@ -1,4 +1,4 @@
-# Yunoball design (0.15.0)
+# Yunoball design (0.20.0)
 
 Five themes on one native Android layout (Material 3 shapes, ripples, tonal surfaces).
 All UI is code (`Main.java`, `Views.java`); the tokens live in `Main.tokens()`.
@@ -46,3 +46,11 @@ A theme changes colours and corner shapes only (`Main.TC`, `Main.corners`). Same
 
 ## Mods
 Patched third-party clients are off by default and need agreement to the terms screen (the Mods switch under the repository list). They are labelled in lists and on their page, and get a Browse tile. Paid-feature cracks and piracy apps are never listed.
+
+## Remote, keyboard and screen readers (0.20)
+- Everything focusable shows the same 2dp ring. While a sheet, app page, viewer or settings overlay is open, focus is held inside it (`Main.trapFocus`) and goes back to the previous control when it closes.
+- TV: starts on the tab bar. L1/R1 switch tabs, Search focuses search, Menu opens Settings, F5 or Y refreshes. Content is a centred column, never wider than 720dp (`Main.colW`).
+- TalkBack: buttons name their app, tabs and chips announce selection, switches announce on/off, titles are headings. New text goes in `res/values/strings.xml`.
+
+## Favorites and sorting (0.20)
+Favorites is a chip and a Home shelf (heart icon), stored as the `fav` set. The list has one Sort button (outlined, under the title) that opens a sheet with four choices.

@@ -92,6 +92,8 @@ public class Main extends Activity {
   static final String DONATE = "https://ko-fi.com/wishismachine";
   static final String CATALOG = "https://raw.githubusercontent.com/" + REPO + "/data/catalog.json";
   static int resumeTab;
+  /** Optional GitHub personal access token (Settings). Sent only to api.github.com, to lift the anonymous rate limit. */
+  static volatile String token = "";
 
   // ---------- categories: name, icon ----------
   static final String[] CN = {"Utility", "Media", "Productivity", "Music", "Customization", "Privacy", "Games", "Reading", "Social", "Development", "Anime", "Health", "Browsers", "Education", "Internet", "System", "Graphics", "Navigation", "Money", "Communication"};
@@ -100,7 +102,7 @@ public class Main extends Activity {
       R.drawable.ic_globe, R.drawable.ic_wrench, R.drawable.ic_sparkle, R.drawable.ic_globe, R.drawable.ic_database, R.drawable.ic_chat};
 
   static int ci(String c) { for (int i = 0; i < CN.length; i++) if (CN[i].equalsIgnoreCase(c)) return i; return -1; }
-  static int catIcon(String c) { if (c.equals("Mods")) return R.drawable.ic_flag; if (c.equals("TV")) return R.drawable.ic_tv; if (c.equals("All")) return R.drawable.ic_store; int i = ci(c); return i < 0 ? R.drawable.ic_apps : CI[i]; }
+  static int catIcon(String c) { if (c.equals("Mods")) return R.drawable.ic_flag; if (c.equals("TV")) return R.drawable.ic_tv; if (c.equals("All")) return R.drawable.ic_store; if (c.equals("Favorites")) return R.drawable.ic_heart; int i = ci(c); return i < 0 ? R.drawable.ic_apps : CI[i]; }
   static String normCat(String c) {
     String l = c == null ? "" : c.trim().toLowerCase();
     if (l.isEmpty()) return "Other";
@@ -395,6 +397,7 @@ public class Main extends Activity {
     super.onCreate(s);
     current = this;
     prefs = getSharedPreferences("y", 0);
+    token = prefs.getString("ghtoken", "");
     bg.execute(new Runnable() { public void run() { purgeOld(); } });
     final File crash = new File(getFilesDir(), "crash.txt");
     final Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
@@ -415,6 +418,10 @@ public class Main extends Activity {
     getWindow().getDecorView().setSystemUiVisibility(1792 | (dark ? 0 : (8192 | 16)));
 
     rootF = new FrameLayout(this); rootF.setBackgroundColor(bg0);
+    rootF.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() { // keep D-pad focus inside the top-most screen
+      public void onChildViewAdded(View p, View c) { rootF.post(trap); }
+      public void onChildViewRemoved(View p, View c) { rootF.post(trap); }
+    });
     content = new FrameLayout(this); rootF.addView(content, -1, -1);
     setContentView(rootF);
     rootF.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
@@ -422,6 +429,8 @@ public class Main extends Activity {
     });
     buildNav();
     tab = resumeTab;
+    int want = getIntent().getIntExtra("tab", -1); // the "updates ready" notification opens the Updates tab
+    if (want >= 0 && want < 4) { tab = want; getIntent().removeExtra("tab"); }
     for (int i = 0; i < 4; i++) page(i);
     showTab(tab, false);
     new File(getCacheDir(), "ic").mkdirs();
@@ -437,6 +446,7 @@ public class Main extends Activity {
         .setNegativeButton("No", null).show();
     } catch (Exception e) { }
     rootF.requestApplyInsets();
+    if (tv) rootF.post(new Runnable() { public void run() { if (rootF.findFocus() == null && nav != null) nav.getChildAt(tab).requestFocus(); } }); // a remote has nothing to tap: start on the tab bar
   }
   @Override protected void onResume() {
     super.onResume(); resumed = true; current = this; lastActive = System.currentTimeMillis();
@@ -449,14 +459,54 @@ public class Main extends Activity {
   @Override public void onConfigurationChanged(Configuration c) {
     super.onConfigurationChanged(c);
     for (BaseAdapter b : adapters) b.notifyDataSetChanged();
-    dynamic(); // banner widths depend on the screen width
+    fitWidth(); dynamic(); // banner widths depend on the screen width
   }
   @Override public void onBackPressed() {
     if (viewer != null) closeViewer(); else if (sheet != null) closeSheet(); else if (terms != null) closeTerms(); else if (repos != null) { if (prefs.getBoolean("onboarded", false)) closeRepos(); else super.onBackPressed(); } else if (secret != null) closeSecret(); else if (sel != null) closeDetail(); else if (tab != 0) showTab(0, true);
     else if (!query.isEmpty() || !cat.equals("All")) { if (search != null) search.setText(""); setCat("All"); }
     else super.onBackPressed();
   }
+  // ---------- wide screens, D-pad and remote ----------
+  /** Content never gets wider than 720dp: on tablets and TVs it is a centred column instead of a stretched phone. */
+  int colW() { return Math.min(getResources().getDisplayMetrics().widthPixels, dp(720)); }
+  void fitWidth() {
+    if (content == null || nav == null) return;
+    int full = getResources().getDisplayMetrics().widthPixels, want = colW() >= full ? -1 : colW();
+    FrameLayout.LayoutParams c = (FrameLayout.LayoutParams) content.getLayoutParams(), n = (FrameLayout.LayoutParams) nav.getLayoutParams();
+    if (c.width != want) { c.width = want; c.gravity = Gravity.CENTER_HORIZONTAL; content.setLayoutParams(c); }
+    if (n.width != want) { n.width = want; n.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL; nav.setLayoutParams(n); }
+  }
+  View prevFocus;
+  final Runnable trap = new Runnable() { public void run() { trapFocus(); } };
+  /** With a remote or keyboard, focus must not wander to the screen behind a sheet or the detail page. */
+  void trapFocus() {
+    if (rootF == null) return;
+    int n = rootF.getChildCount(), top = n - 1;
+    while (top > 1 && rootF.getChildAt(top) instanceof Snack) top--;
+    boolean over = top >= 2; // 0 is the pages, 1 the tab bar
+    for (int i = 0; i < n; i++) { View v = rootF.getChildAt(i); if (v instanceof ViewGroup) ((ViewGroup) v).setDescendantFocusability(over && i < top ? ViewGroup.FOCUS_BLOCK_DESCENDANTS : ViewGroup.FOCUS_AFTER_DESCENDANTS); }
+    if (rootF.isInTouchMode()) return;
+    View f = rootF.findFocus(); int at = -1;
+    if (f != null) { View c = f; while (c.getParent() != rootF && c.getParent() instanceof View) c = (View) c.getParent(); at = rootF.indexOfChild(c); }
+    if (over && at < top) { if (prevFocus == null && f != null) prevFocus = f; rootF.getChildAt(top).requestFocus(); }
+    else if (!over && prevFocus != null) { View p = prevFocus; prevFocus = null; if (p.isAttachedToWindow()) p.requestFocus(); }
+  }
+  @Override public boolean onKeyDown(int k, android.view.KeyEvent e) {
+    boolean free = sheet == null && sel == null && repos == null && terms == null && viewer == null && secret == null;
+    if (free && e.getRepeatCount() == 0) {
+      if (k == android.view.KeyEvent.KEYCODE_BUTTON_R1) { showTab((tab + 1) % 4, true); return true; }
+      if (k == android.view.KeyEvent.KEYCODE_BUTTON_L1) { showTab((tab + 3) % 4, true); return true; }
+      if (k == android.view.KeyEvent.KEYCODE_SEARCH) { showTab(0, true); if (search != null) search.requestFocus(); return true; }
+      if (k == android.view.KeyEvent.KEYCODE_MENU || k == android.view.KeyEvent.KEYCODE_SETTINGS) { showTab(3, true); return true; }
+      if (k == android.view.KeyEvent.KEYCODE_F5 || k == android.view.KeyEvent.KEYCODE_BUTTON_Y) { load(true); return true; }
+    }
+    return super.onKeyDown(k, e);
+  }
+  /** Marks big titles as headings, so TalkBack users can jump between them. */
+  TextView head(TextView t) { if (Build.VERSION.SDK_INT >= 28) t.setAccessibilityHeading(true); return t; }
+
   void insets() {
+    fitWidth();
     for (int i = 0; i < 4; i++) if (pages[i] != null) pages[i].setPadding(0, top, 0, 0);
     int navH = dp(80) + bot;
     for (ListView l : lists) { l.setPadding(0, 0, 0, navH + dp(16)); l.setClipToPadding(false); }
@@ -469,7 +519,7 @@ public class Main extends Activity {
   static final int[] NAV_I = {R.drawable.ic_store, R.drawable.ic_updates, R.drawable.ic_library, R.drawable.ic_settings};
   static final int[] NAV_F = {R.drawable.ic_store_f, R.drawable.ic_updates_f, R.drawable.ic_library_f, R.drawable.ic_settings_f};
   void buildNav() {
-    nav = new NavBar(this, new String[]{"Store", "Updates", "Library", "Settings"}, NAV_I, NAV_F);
+    nav = new NavBar(this, new String[]{getString(R.string.nav_store), getString(R.string.nav_updates), getString(R.string.nav_library), getString(R.string.nav_settings)}, NAV_I, NAV_F);
     rootF.addView(nav, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
     nav.pick = new NavBar.Pick() { public void on(int i) { if (sel != null) closeDetail(); if (i != tab) showTab(i, true); else if (i == 0 && storeList != null) storeList.smoothScrollToPosition(0); } };
   }
@@ -510,7 +560,7 @@ public class Main extends Activity {
   /** Big page title with an optional supporting line and trailing view. */
   LinearLayout pageTitle(String title, String sub, View trailing) {
     LinearLayout r = box(0); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(24), dp(20), dp(12), dp(8));
-    LinearLayout c = box(1); c.addView(tx(title, 32, 3));
+    LinearLayout c = box(1); c.addView(head(tx(title, 32, 3)));
     if (sub != null) c.addView(dimTx(sub, 14, 1), lp(-2, -2, 0, 6, 0, 0));
     r.addView(c, new LinearLayout.LayoutParams(0, -2, 1));
     if (trailing != null) r.addView(trailing);
@@ -518,7 +568,7 @@ public class Main extends Activity {
   }
   TextView section(LinearLayout parent, String t, String right, final Runnable r) {
     LinearLayout row = box(0); row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(dp(24), 0, dp(14), 0);
-    row.addView(tx(t, 20, 3), new LinearLayout.LayoutParams(0, -2, 1));
+    row.addView(head(tx(t, 20, 3)), new LinearLayout.LayoutParams(0, -2, 1));
     TextView c = null;
     if (right != null) {
       LinearLayout b = box(0); b.setGravity(Gravity.CENTER_VERTICAL); b.setPadding(dp(10), dp(8), dp(4), dp(8));
@@ -620,12 +670,13 @@ public class Main extends Activity {
   void chips() {
     if (chipRow == null) return;
     chipRow.removeAllViews();
-    List<String> cl = new ArrayList<>(); cl.add("All"); if (tv) cl.add("TV"); if (hasMods) cl.add("Mods"); cl.addAll(cats);
+    List<String> cl = new ArrayList<>(); cl.add("All"); if (tv) cl.add("TV"); if (!pref("fav").isEmpty()) cl.add("Favorites"); if (hasMods) cl.add("Mods"); cl.addAll(cats);
     for (final String c : cl) {
       boolean on = cat.equals(c);
       TextView t = tx(c, 14, on ? 2 : 1, on ? onPri : fg); t.setGravity(17); t.setPadding(dp(16), 0, dp(16), 0);
       GradientDrawable g = rr(on ? pri : 0, 100); if (!on) g.setStroke(Math.max(1, dp(1)), outline);
       t.setBackground(ripple(g, 100, Fx.alpha(on ? onPri : fg, .14f)));
+      t.setContentDescription(on ? getString(R.string.a11y_selected, c) : c);
       tap(t, new Runnable() { public void run() { if (!cat.equals(c)) setCat(c); } });
       chipRow.addView(t, lp(-2, dp(36), 0, 0, 8, 0));
     }
@@ -635,10 +686,11 @@ public class Main extends Activity {
   /** A shelf: title with "See all", then a row of tonal app cards. */
   void shelf(final String c) {
     List<JSONObject> items = new ArrayList<>();
-    for (JSONObject a : all) if (!a.optBoolean("mod") && a.optString("cat").equalsIgnoreCase(c) && !a.optString("icon").isEmpty()) items.add(a);
-    if (items.size() < 3) return;
+    final boolean fv = c.equals("Favorites"); Set<String> fs = fv ? pref("fav") : null;
+    for (JSONObject a : all) if (fv ? fs.contains(a.optString("id")) : !a.optBoolean("mod") && a.optString("cat").equalsIgnoreCase(c) && !a.optString("icon").isEmpty()) items.add(a);
+    if (items.size() < (fv ? 1 : 3)) return;
     Collections.sort(items, new Comparator<JSONObject>() { public int compare(JSONObject x, JSONObject y) { return rank(x) - rank(y); } });
-    section(dyn, c, "See all", new Runnable() { public void run() { setCat(c); } });
+    section(dyn, fv ? getString(R.string.cat_favorites) : c, "See all", new Runnable() { public void run() { setCat(c); } });
     LinearLayout row = box(0); row.setPadding(dp(16), dp(2), dp(8), dp(4));
     for (int i = 0; i < items.size() && i < 14; i++) {
       final JSONObject a = items.get(i);
@@ -686,6 +738,7 @@ public class Main extends Activity {
         Snap sn = new Snap(this, cw + dp(10)); sn.addView(row); dyn.addView(sn);
       }
 
+      shelf("Favorites");
       if (!cats.isEmpty()) {
         section(dyn, "Browse", null, null);
         LinearLayout grid = box(1); grid.setPadding(dp(12), 0, dp(12), 0);
@@ -722,6 +775,7 @@ public class Main extends Activity {
     LinearLayout t = box(1); t.setPadding(dp(24), dp(10), dp(24), dp(8));
     t.addView(tx(title, 30, 3)); if (!sub.isEmpty()) t.addView(dimTx(sub, 14, 1), lp(-2, -2, 0, 6, 0, 0));
     dyn.addView(t);
+    if (shown.size() > 1) dyn.addView(new Btn(this, getString(R.string.sort_label, sortName(prefs.getInt("sort", 0))), Btn.OUTLINE, R.drawable.ic_tune, false, new Runnable() { public void run() { sortSheet(); } }), lp(-2, -2, 24, 4, 24, 8));
     if (dataReady && shown.isEmpty()) {
       final List<String> off = query.isEmpty() ? new ArrayList<String>() : moreSources();
       if (off.isEmpty()) emptyState(dyn, R.drawable.ic_search, "Nothing found", "", null, null);
@@ -768,14 +822,21 @@ public class Main extends Activity {
   }
   void filter() {
     String q = query.toLowerCase().trim(); shown.clear();
+    String[] words = q.isEmpty() ? new String[0] : q.split("\\s+"); // every word must appear somewhere: "video player" finds both
+    Set<String> fv = cat.equals("Favorites") ? pref("fav") : null;
     for (JSONObject a : all) {
-      boolean ok = cat.equals("All") || (cat.equals("Mods") ? a.optBoolean("mod") : cat.equals("TV") ? a.optBoolean("tv") : a.optString("cat").equalsIgnoreCase(cat));
-      if (ok && !(q.isEmpty() && cat.equals("All")) && (q.isEmpty() || a.optString("_h").contains(q))) shown.add(a);
+      boolean ok = cat.equals("All") || (fv != null ? fv.contains(a.optString("id")) : cat.equals("Mods") ? a.optBoolean("mod") : cat.equals("TV") ? a.optBoolean("tv") : a.optString("cat").equalsIgnoreCase(cat));
+      if (!ok || (q.isEmpty() && cat.equals("All"))) continue;
+      String h = a.optString("_h"); boolean hit = true;
+      for (String w : words) if (!h.contains(w)) { hit = false; break; }
+      if (hit) shown.add(a);
     }
-    final String qq = q;
+    final String qq = q; final int so = prefs.getInt("sort", 0);
     Collections.sort(shown, new Comparator<JSONObject>() {
       public int compare(JSONObject x, JSONObject y) {
-        if (!qq.isEmpty()) { int p = x.optString("name").toLowerCase().startsWith(qq) ? 0 : 1, r = y.optString("name").toLowerCase().startsWith(qq) ? 0 : 1; if (p != r) return p - r; }
+        if (so == 0 && !qq.isEmpty()) { int p = x.optString("name").toLowerCase().startsWith(qq) ? 0 : 1, r = y.optString("name").toLowerCase().startsWith(qq) ? 0 : 1; if (p != r) return p - r; }
+        if (so == 1) { int d = y.optString("updated").compareTo(x.optString("updated")); if (d != 0) return d; }
+        else if (so >= 2) { int d = x.optString("name").compareToIgnoreCase(y.optString("name")); if (d != 0) return so == 2 ? d : -d; }
         return rank(x) - rank(y);
       }
     });
@@ -849,7 +910,7 @@ public class Main extends Activity {
   /** Icon left, title and supporting line, optional value / trailing view on the right. The row is the button when r != null. */
   TextView row(LinearLayout g, int res, String title, String subText, String value, View trailing, final Runnable r) {
     sep(g);
-    LinearLayout row = box(0); row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(dp(20), dp(12), dp(18), dp(12)); row.setMinimumHeight(dp(68)); row.setContentDescription(title);
+    LinearLayout row = box(0); row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(dp(20), dp(12), dp(18), dp(12)); row.setMinimumHeight(dp(68)); row.setContentDescription(subText == null ? title : title + ". " + subText);
     row.addView(iconView(res, fg), dp(24), dp(24));
     LinearLayout col = box(1);
     col.addView(tx(title, 16, 2));
@@ -867,11 +928,16 @@ public class Main extends Activity {
     tg[0] = new Toggle(this, prefs.getBoolean(k, def), new Runnable() { public void run() { prefs.edit().putBoolean(k, tg[0].on).apply(); if (after != null) after.run(); } });
     tg[0].setClickable(false); tg[0].setFocusable(false);
     row(g, res, title, subText, null, tg[0], new Runnable() { public void run() { tg[0].flip(); } });
+    g.getChildAt(g.getChildCount() - 1).setAccessibilityDelegate(new View.AccessibilityDelegate() { // announce it as a switch with its state
+      @Override public void onInitializeAccessibilityNodeInfo(View h, android.view.accessibility.AccessibilityNodeInfo info) {
+        super.onInitializeAccessibilityNodeInfo(h, info); info.setClassName("android.widget.Switch"); info.setCheckable(true); info.setChecked(tg[0].on);
+      }
+    });
   }
   View settingsPage() {
     ScrollView sv = new ScrollView(this); sv.setVerticalScrollBarEnabled(false); sv.setOverScrollMode(View.OVER_SCROLL_NEVER); sv.setClipToPadding(false);
     LinearLayout c = box(1); sv.addView(c); FrameLayout w = new FrameLayout(this);
-    c.addView(pageTitle("Settings", null, null));
+    c.addView(pageTitle(getString(R.string.settings_title), null, null));
 
     // identity card
     LinearLayout id = box(0); id.setGravity(Gravity.CENTER_VERTICAL); id.setBackground(surf(sc, 28)); id.setPadding(dp(18), dp(16), dp(18), dp(16));
@@ -883,8 +949,8 @@ public class Main extends Activity {
     tap(id, new Runnable() { public void run() { yunoSheet(); } });
     c.addView(id, lp(-1, -2, 16, 8, 16, 0));
 
-    LinearLayout g = grp(c, "APPEARANCE");
-    row(g, R.drawable.ic_contrast, "Theme", null, null, null, null);
+    LinearLayout g = grp(c, getString(R.string.group_appearance));
+    row(g, R.drawable.ic_contrast, getString(R.string.set_theme), null, null, null, null);
     LinearLayout segBox = box(0); segBox.setPadding(dp(16), dp(0), dp(16), dp(16));
     LinearLayout sw = box(0); sw.setPadding(dp(12), dp(4), dp(12), dp(12));
     for (int i = 0; i < TN.length; i++) {
@@ -896,21 +962,24 @@ public class Main extends Activity {
       sw.addView(one, new LinearLayout.LayoutParams(0, -2, 1));
     }
     g.addView(sw);
-    segBox.addView(new Seg(this, new String[]{"System", "Light", "Dark"}, prefs.getInt("mode", 0), new Seg.Pick() { public void on(int i) { prefs.edit().putInt("mode", i).apply(); recreate(); } }), new LinearLayout.LayoutParams(-1, -2));
+    segBox.addView(new Seg(this, new String[]{getString(R.string.mode_system), getString(R.string.mode_light), getString(R.string.mode_dark)}, prefs.getInt("mode", 0), new Seg.Pick() { public void on(int i) { prefs.edit().putInt("mode", i).apply(); recreate(); } }), new LinearLayout.LayoutParams(-1, -2));
     g.addView(segBox);
-    flag(g, R.drawable.ic_bolt, "Animations", "Springs and smooth transitions", "anim", true, new Runnable() { public void run() { recreate(); } });
+    flag(g, R.drawable.ic_bolt, getString(R.string.set_animations), getString(R.string.set_animations_sub), "anim", true, new Runnable() { public void run() { recreate(); } });
 
-    g = grp(c, "UPDATES");
-    flag(g, R.drawable.ic_refresh, "Check automatically", "Look for new versions when Yunoball opens", "autocheck", true, null);
-    flag(g, R.drawable.ic_wifi, "Wi-Fi only", "Don't download on mobile data", "wifi", false, null);
-    flag(g, R.drawable.ic_download, "Ask before installing", "Confirm each install or update before it downloads", "askinstall", true, null);
+    g = grp(c, getString(R.string.group_updates));
+    row(g, R.drawable.ic_refresh, getString(R.string.set_refresh), getString(R.string.set_refresh_sub), null, null, new Runnable() { public void run() { load(true); } });
+    flag(g, R.drawable.ic_refresh, getString(R.string.set_autocheck), getString(R.string.set_autocheck_sub), "autocheck", true, null);
+    flag(g, R.drawable.ic_wifi, getString(R.string.set_bgdata), getString(R.string.set_bgdata_sub), "bgany", false, new Runnable() { public void run() { Updates.reschedule(Main.this); } });
+    flag(g, R.drawable.ic_wifi, getString(R.string.set_wifi), getString(R.string.set_wifi_sub), "wifi", false, null);
+    flag(g, R.drawable.ic_download, getString(R.string.set_ask), getString(R.string.set_ask_sub), "askinstall", true, null);
 
-    flag(g, R.drawable.ic_bolt, "Image helper", "Faster screenshots and more icons. wsrv.nl sees your IP address", "proxy", false, null);
+    flag(g, R.drawable.ic_bolt, getString(R.string.set_proxy), getString(R.string.set_proxy_sub), "proxy", false, null);
+    row(g, R.drawable.ic_shield, getString(R.string.token_title), getString(R.string.token_row_sub), getString(prefs.getString("ghtoken", "").isEmpty() ? R.string.state_off : R.string.state_on), null, new Runnable() { public void run() { tokenSheet(); } });
 
-    g = grp(c, "MORE");
-    row(g, R.drawable.ic_database, "Storage and sources", null, null, null, new Runnable() { public void run() { storageSheet(); } });
-    row(g, R.drawable.ic_chat, "Help and community", null, null, null, new Runnable() { public void run() { communitySheet(); } });
-    row(g, R.drawable.ic_info, "About and credits", null, null, null, new Runnable() { public void run() { aboutSheet(); } });
+    g = grp(c, getString(R.string.group_more));
+    row(g, R.drawable.ic_database, getString(R.string.set_storage), null, null, null, new Runnable() { public void run() { storageSheet(); } });
+    row(g, R.drawable.ic_chat, getString(R.string.set_community), null, null, null, new Runnable() { public void run() { communitySheet(); } });
+    row(g, R.drawable.ic_info, getString(R.string.set_about), null, null, null, new Runnable() { public void run() { aboutSheet(); } });
     w.addView(sv); return w;
   }
 
@@ -958,8 +1027,8 @@ public class Main extends Activity {
     LinearLayout c = box(1); c.setPadding(0, dp(12), 0, dp(24) + bot); sv.addView(c);
     View handle = new View(this); handle.setBackground(rr(outline, 4));
     LinearLayout.LayoutParams hp = lp(dp(32), dp(4), 0, 0, 0, 16); hp.gravity = Gravity.CENTER_HORIZONTAL; c.addView(handle, hp);
-    c.addView(tx(title, 24, 3), lp(-2, -2, 24, 0, 24, 4));
-    sheet.addView(sv, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+    c.addView(head(tx(title, 24, 3)), lp(-2, -2, 24, 0, 24, 4));
+    sheet.addView(sv, new FrameLayout.LayoutParams(colW(), -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
     focusMode(true); rootF.addView(sheet, -1, -1);
     if (anim) { sheet.setAlpha(0); sheet.animate().alpha(1).setDuration(180).start(); sv.setTranslationY(dp(120)); sv.animate().translationY(0).setDuration(300).setInterpolator(new DecelerateInterpolator(2.4f)).start(); }
     return c;
@@ -978,8 +1047,10 @@ public class Main extends Activity {
     for (final String x : cats) row(g, catIcon(x), x, null, null, null, new Runnable() { public void run() { closeSheet(); setCat(x); } });
   }
   void storageSheet() {
-    LinearLayout g = grp(openSheet("Storage and sources"), null);
+    LinearLayout g = grp(openSheet(getString(R.string.set_storage)), null);
     row(g, R.drawable.ic_database, "Repositories", null, enabled().size() + " on", null, new Runnable() { public void run() { closeSheet(); openRepos(); } });
+    row(g, R.drawable.ic_download, getString(R.string.backup_title), getString(R.string.backup_sub), null, null, new Runnable() { public void run() { closeSheet(); backup(); } });
+    row(g, R.drawable.ic_arrow_up, getString(R.string.restore_title), getString(R.string.restore_sub), null, null, new Runnable() { public void run() { closeSheet(); restore(); } });
     final TextView dl = row(g, R.drawable.ic_trash, "Delete downloaded installers", "Kept when an install is cancelled or fails", "", null, new Runnable() { public void run() { long n = deleteDownloads(); toast("Deleted " + (n / 1048576) + " MB."); closeSheet(); } });
     bg.execute(new Runnable() { public void run() { final long b = downloadsSize(); ui.post(new Runnable() { public void run() { dl.setText(b / 1048576 + " MB"); } }); } });
     final TextView sz = row(g, R.drawable.ic_trash, "Clear cache", null, "", null, new Runnable() { public void run() { clearCache(); closeSheet(); } });
@@ -1058,7 +1129,7 @@ public class Main extends Activity {
     sel = a; if (search != null) search.clearFocus(); hideKb();
     detailLayer = new FrameLayout(this); detailLayer.setBackgroundColor(bg0); detailLayer.setClickable(true); detailLayer.setPadding(0, top, 0, 0);
     final ScrollView sv = new ScrollView(this); sv.setVerticalScrollBarEnabled(false); sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
-    LinearLayout c = box(1); c.setPadding(0, dp(64), 0, dp(40) + bot); sv.addView(c); detailLayer.addView(sv);
+    LinearLayout c = box(1); c.setPadding(0, dp(64), 0, dp(40) + bot); sv.addView(c); detailLayer.addView(sv, new FrameLayout.LayoutParams(colW(), -1, Gravity.CENTER_HORIZONTAL));
     buildDetail(c, a);
     FrameLayout bk = iconBtn(R.drawable.ic_back, 0, "Back", new Runnable() { public void run() { closeDetail(); } });
     FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(dp(48), dp(48)); bp.leftMargin = dp(8); bp.topMargin = dp(8); detailLayer.addView(bk, bp);
@@ -1100,6 +1171,8 @@ public class Main extends Activity {
     if (!when.isEmpty() || !lic.isEmpty()) c.addView(dimTx(when + (when.isEmpty() || lic.isEmpty() ? "" : "  ·  ") + lic, 13, 1), lp(-2, -2, 28, 6, 24, 0));
     Wrap extra = new Wrap(this, dp(8), dp(8)); extra.setPadding(dp(24), dp(12), dp(24), 0);
     extra.addView(new Btn(this, "What’s new", Btn.OUTLINE, 0, false, new Runnable() { public void run() { whatsNew(a); } }));
+    extra.addView(new Btn(this, getString(isFav(a.optString("id")) ? R.string.fav_remove : R.string.fav_add), Btn.OUTLINE, R.drawable.ic_heart, false, new Runnable() { public void run() {
+      boolean on = toggleFav(a.optString("id")); toast(getString(on ? R.string.fav_added : R.string.fav_removed)); closeDetail(); } }));
     if (apk(a.optString("id")) != null && !prog.containsKey(a.optString("id"))) extra.addView(new Btn(this, "Delete download", Btn.OUTLINE, 0, false, new Runnable() { public void run() {
       File f = apk(a.optString("id")); if (f != null) f.delete(); prefs.edit().remove("dl_" + a.optString("id")).apply(); toast("Deleted the downloaded file."); refreshDetail(); } }));
     if (inst.get(pkg(a)) != null) {
@@ -1110,6 +1183,7 @@ public class Main extends Activity {
         prefs.edit().putString("skip_" + id, a.optString("ver")).apply(); toast("Skipped."); refreshInstalled(); closeDetail(); } }));
       else if (!a.optString("ver").isEmpty() && a.optString("ver").equals(prefs.getString("skip_" + id, ""))) extra.addView(new Btn(this, "Undo skip", Btn.OUTLINE, 0, false, new Runnable() { public void run() {
         prefs.edit().remove("skip_" + id).apply(); toast("This version is offered again."); refreshInstalled(); closeDetail(); } }));
+      extra.addView(new Btn(this, getString(R.string.sign_button), Btn.OUTLINE, 0, false, new Runnable() { public void run() { signingSheet(a); } }));
       extra.addView(new Btn(this, "App info", Btn.OUTLINE, 0, false, new Runnable() { public void run() { appInfo(a); } }));
     }
     if (prefs.getBoolean("link_" + a.optString("id"), false)) extra.addView(new Btn(this, "Unlink", Btn.OUTLINE, 0, false, new Runnable() { public void run() { link(a, null); } }));
@@ -1164,6 +1238,121 @@ public class Main extends Activity {
       } catch (Exception e) { if (text.isEmpty()) text = "Could not load release notes. Try again later."; }
       final String out = meta + (text.isEmpty() ? "No release notes for this version." : text);
       ui.post(new Runnable() { public void run() { if (sel == a) openSheet("What’s new").addView(tx(out, 14, 0), lp(-1, -2, 24, 12, 24, 0)); } });
+    } });
+  }
+  /** The SHA-256 fingerprint of the installed copy (and of a kept download), so it can be compared with the developer's. */
+  void signingSheet(final JSONObject a) {
+    final String pk = pkg(a);
+    bg.execute(new Runnable() { public void run() {
+      String i = "", d = "";
+      try { i = Updates.fingerprint(getPackageManager().getPackageInfo(pk, 64)); } catch (Exception e) { }
+      File f = apk(a.optString("id"));
+      if (f != null) try { d = Updates.fingerprint(getPackageManager().getPackageArchiveInfo(f.getPath(), 64)); } catch (Exception e) { }
+      final String fi = i, fd = d;
+      ui.post(new Runnable() { public void run() {
+        LinearLayout c = openSheet(getString(R.string.sign_title));
+        c.addView(dimTx(getString(R.string.sign_about), 14, 0), lp(-1, -2, 24, 4, 24, 0));
+        fpBlock(c, getString(R.string.sign_installed), fi);
+        if (!fd.isEmpty()) {
+          fpBlock(c, getString(R.string.sign_download), fd);
+          c.addView(dimTx(getString(fd.equals(fi) ? R.string.sign_same : R.string.sign_mismatch), 13, 1), lp(-1, -2, 24, 12, 24, 0));
+        }
+      } });
+    } });
+  }
+  void fpBlock(LinearLayout c, String label, final String fp) {
+    TextView l = dimTx(label, 12, 2); l.setLetterSpacing(.04f); c.addView(l, lp(-2, -2, 24, 18, 24, 0));
+    LinearLayout b = box(1); b.setBackground(surf(sc, 20)); b.setPadding(dp(16), dp(14), dp(16), dp(14));
+    TextView t = tx(fp.length() < 95 ? getString(R.string.sign_unknown) : fp.substring(0, 47) + "\n" + fp.substring(48), 13, 1); t.setTypeface(Typeface.MONOSPACE); b.addView(t);
+    if (fp.length() >= 95) {
+      b.addView(dimTx(getString(R.string.sign_tap), 12, 1), lp(-2, -2, 0, 8, 0, 0));
+      tap(b, new Runnable() { public void run() {
+        ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("SHA-256", fp)); toast(getString(R.string.sign_copied)); } });
+    }
+    c.addView(b, lp(-1, -2, 20, 6, 20, 0));
+  }
+  /** Settings > GitHub token: an optional token that lifts GitHub's anonymous rate limit. */
+  void tokenSheet() {
+    LinearLayout c = openSheet(getString(R.string.token_title));
+    c.addView(dimTx(getString(R.string.token_about), 14, 0), lp(-1, -2, 24, 4, 24, 0));
+    final EditText et = new EditText(this); et.setSingleLine(); et.setTextColor(fg); et.setHintTextColor(dim); et.setTextSize(15); et.setHint(getString(R.string.token_hint));
+    et.setInputType(129); et.setTypeface(Typeface.MONOSPACE); et.setBackground(rr(sc, 100)); et.setPadding(dp(20), dp(16), dp(20), dp(16));
+    c.addView(et, lp(-1, -2, 24, 16, 24, 0));
+    c.addView(new Btn(this, getString(R.string.token_save), Btn.FILLED, 0, true, new Runnable() { public void run() {
+      String v = et.getText().toString().trim();
+      if (!v.matches("[A-Za-z0-9_\\-]{8,255}")) { toast(getString(R.string.token_invalid)); return; }
+      prefs.edit().putString("ghtoken", v).apply(); token = v; closeSheet(); toast(getString(R.string.token_saved)); settingsRefresh(); } }), lp(-1, -2, 24, 14, 24, 0));
+    if (!prefs.getString("ghtoken", "").isEmpty()) c.addView(new Btn(this, getString(R.string.token_clear), Btn.TONAL, 0, true, new Runnable() { public void run() {
+      prefs.edit().remove("ghtoken").apply(); token = ""; closeSheet(); toast(getString(R.string.token_removed)); settingsRefresh(); } }), lp(-1, -2, 24, 8, 24, 0));
+  }
+  void settingsRefresh() {
+    View old = pages[3]; if (old == null) return;
+    boolean shown = old.getParent() != null; if (shown) content.removeView(old);
+    pages[3] = settingsPage(); pages[3].setPadding(0, top, 0, 0); if (shown) content.addView(pages[3], -1, -1);
+    insets();
+  }
+
+  // ---------- backup and restore ----------
+  static final int REQ_BACKUP = 41, REQ_RESTORE = 42;
+  static final String[] BOOL_KEYS = {"mods", "autocheck", "wifi", "askinstall", "proxy", "anim", "bgany"}, SET_KEYS = {"on", "repos", "fav"};
+  static boolean has(String[] a, String k) { for (String x : a) if (x.equals(k)) return true; return false; }
+  /** Only these settings are saved: never download paths, tokens or anything tied to this one phone. */
+  JSONObject exportPrefs() throws JSONException {
+    JSONObject o = new JSONObject();
+    for (Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
+      String k = e.getKey(); Object v = e.getValue();
+      if (v instanceof Boolean && (has(BOOL_KEYS, k) || k.startsWith("pin_"))) o.put(k, v);
+      else if (v instanceof Integer && (k.equals("theme") || k.equals("mode") || k.equals("sort"))) o.put(k, v);
+      else if (v instanceof String && k.startsWith("skip_")) o.put(k, v);
+      else if (v instanceof Set && has(SET_KEYS, k)) o.put(k, new JSONArray((Set<?>) v));
+    }
+    return new JSONObject().put("app", "yunoball").put("format", 1).put("version", buildInfo()).put("prefs", o);
+  }
+  /** Reads a backup defensively: known keys only, right types only, sane sizes, https sources only. */
+  void importPrefs(JSONObject root) throws Exception {
+    if (!"yunoball".equals(root.optString("app")) || root.optInt("format") != 1) throw new Exception("not a backup");
+    JSONObject p = root.getJSONObject("prefs"); SharedPreferences.Editor ed = prefs.edit(); java.util.Iterator<String> it = p.keys();
+    while (it.hasNext()) {
+      String k = it.next(); Object v = p.get(k); if (k.length() > 400) continue;
+      if (v instanceof Boolean && (has(BOOL_KEYS, k) || k.startsWith("pin_"))) ed.putBoolean(k, (Boolean) v);
+      else if (v instanceof Integer) {
+        int n = (Integer) v;
+        if (k.equals("theme") && n >= 0 && n < TC.length) ed.putInt(k, n); else if (k.equals("mode") && n >= 0 && n <= 2) ed.putInt(k, n); else if (k.equals("sort") && n >= 0 && n <= 3) ed.putInt(k, n);
+      }
+      else if (v instanceof String && k.startsWith("skip_") && ((String) v).length() < 200) ed.putString(k, (String) v);
+      else if (v instanceof JSONArray && has(SET_KEYS, k)) {
+        Set<String> s = new HashSet<>(); JSONArray a = (JSONArray) v;
+        for (int i = 0; i < a.length() && i < 2000; i++) { String x = a.optString(i); if (x.length() > 400 || !k.equals("fav") && !x.startsWith("https://")) continue; s.add(x); }
+        ed.putStringSet(k, s);
+      }
+    }
+    if (p.has("on")) ed.putBoolean("onboarded", true);
+    ed.commit();
+  }
+  void backup() {
+    try { startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE, "yunoball-backup.json"), REQ_BACKUP); }
+    catch (Exception e) { toast(getString(R.string.no_file_picker)); }
+  }
+  void restore() {
+    try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_RESTORE); }
+    catch (Exception e) { toast(getString(R.string.no_file_picker)); }
+  }
+  @Override protected void onActivityResult(int req, int res, Intent d) {
+    super.onActivityResult(req, res, d);
+    if (res != RESULT_OK || d == null || d.getData() == null || req != REQ_BACKUP && req != REQ_RESTORE) return;
+    final Uri u = d.getData(); final boolean save = req == REQ_BACKUP;
+    bg.execute(new Runnable() { public void run() {
+      try {
+        if (save) {
+          try (OutputStream o = getContentResolver().openOutputStream(u, "wt")) { o.write(exportPrefs().toString(2).getBytes("UTF-8")); }
+          toast(getString(R.string.backup_done));
+        } else {
+          ByteArrayOutputStream o = new ByteArrayOutputStream();
+          try (InputStream in = getContentResolver().openInputStream(u)) { byte[] b = new byte[8192]; for (int n; (n = in.read(b)) > 0; ) { o.write(b, 0, n); if (o.size() > 524288) throw new IOException("too big"); } }
+          importPrefs(new JSONObject(o.toString("UTF-8")));
+          ui.post(new Runnable() { public void run() { Toast.makeText(getApplicationContext(), R.string.restore_done, Toast.LENGTH_SHORT).show(); recreate(); } });
+        }
+      } catch (Exception e) { toast(getString(save ? R.string.backup_failed : R.string.restore_failed)); }
     } });
   }
   void appInfo(JSONObject a) {
@@ -1243,7 +1432,7 @@ public class Main extends Activity {
         cats.clear(); for (String c : catCount.keySet()) if (catCount.get(c) >= 3 && !c.equals("Other")) cats.add(c);
         Collections.sort(cats, new Comparator<String>() { public int compare(String x, String y) { return catCount.get(y) - catCount.get(x); } });
         if (cats.size() > 20) cats.subList(20, cats.size()).clear();
-        if (!cat.equals("All") && !cat.equals("TV") && !(hasMods && cat.equals("Mods")) && !cats.contains(cat)) cat = "All";
+        if (!cat.equals("All") && !cat.equals("TV") && !(hasMods && cat.equals("Mods")) && !(cat.equals("Favorites") && !pref("fav").isEmpty()) && !cats.contains(cat)) cat = "All";
         dataReady = true; chips(); refreshInstalled(); resumePending();
         if (manual) ui.postDelayed(new Runnable() { public void run() { toast(upList.isEmpty() ? "All up to date." : upList.size() + " updates available."); } }, 400);
       }
@@ -1253,6 +1442,24 @@ public class Main extends Activity {
   volatile int gen;
   String loading; int step, steps; final Map<String, String> failed = new ConcurrentHashMap<>(); final Map<String, Integer> counts = new ConcurrentHashMap<>();
   void status(final String s) { ui.post(new Runnable() { public void run() { loading = s; dynamic(); if (repos != null) drawRepos(); } }); }
+  boolean isFav(String id) { return pref("fav").contains(id); }
+  /** Flips the favorite flag and returns the new state. */
+  boolean toggleFav(String id) {
+    Set<String> s = pref("fav"); boolean on = s.add(id); if (!on) s.remove(id);
+    prefs.edit().putStringSet("fav", s).apply();
+    if (cat.equals("Favorites") && s.isEmpty()) cat = "All";
+    chips(); filter(); dynamic(); return on;
+  }
+  String sortName(int s) { return getString(s == 1 ? R.string.sort_recent : s == 2 ? R.string.sort_az : s == 3 ? R.string.sort_za : R.string.sort_match); }
+  void sortSheet() {
+    LinearLayout g = grp(openSheet(getString(R.string.sort_title)), null);
+    final int now = prefs.getInt("sort", 0);
+    for (int i = 0; i < 4; i++) {
+      final int k = i;
+      row(g, i == now ? R.drawable.ic_check : R.drawable.ic_tune, sortName(i), null, null, null, new Runnable() { public void run() {
+        prefs.edit().putInt("sort", k).apply(); closeSheet(); filter(); dynamic(); if (storeList != null) storeList.setSelection(0); } });
+    }
+  }
   Set<String> pref(String k) { return new HashSet<>(prefs.getStringSet(k, new HashSet<String>())); }
   /** Enabled sources in priority order: the first one to list an app wins. */
   List<String> enabled() { return Sources.enabled(prefs); }
@@ -1654,6 +1861,8 @@ public class Main extends Activity {
   }
   void dropInstaller(String id) { File f = installFile; if (f != null) f.delete(); if (id != null) prefs.edit().remove("dl_" + id).apply(); }
   @Override protected void onNewIntent(Intent i) {
+    int want = i.getIntExtra("tab", -1);
+    if (want >= 0 && want < 4) { if (sel != null) closeDetail(); showTab(want, true); i.removeExtra("tab"); }
     int st = i.getIntExtra(PackageInstaller.EXTRA_STATUS, -99), sid = i.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1);
     if (st == -99) return;
     if (sid != session) { // an install we are no longer waiting for: never show its window again
@@ -1745,6 +1954,7 @@ public class Main extends Activity {
       HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
       c.setInstanceFollowRedirects(false); c.setConnectTimeout(15000); c.setReadTimeout(30000);
       c.setRequestProperty("User-Agent", "Yunoball (Android)");
+      String tk = token; if (!tk.isEmpty() && "api.github.com".equals(c.getURL().getHost())) c.setRequestProperty("Authorization", "Bearer " + tk);
       int code = c.getResponseCode(), loc = code >= 300 && code < 400 && c.getHeaderField("Location") != null ? 1 : 0;
       if (loc == 1) { u = new URL(new URL(u), c.getHeaderField("Location")).toString(); if (u.startsWith("http://")) u = "https://" + u.substring(7); c.disconnect(); continue; }
       if (code >= 400) throw new IOException("server said " + code);

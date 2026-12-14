@@ -155,7 +155,8 @@ class Action extends View {
     if (p != null) { s = p < 0 ? QUEUED : p > 100 ? INSTALLING : PROG; prog = Math.max(0, p); }
     else if (m.upIds.contains(id)) s = UPDATE; else if (m.libIds.contains(id)) s = OPEN; else s = GET;
     if (s != st || s == PROG) { st = s; invalidate(); }
-    setContentDescription(new String[]{"Get", "Update", "Open", "Queued, tap to cancel", "Downloading, tap to cancel", "Installing, tap to cancel"}[st]);
+    int[] say = {R.string.a11y_get_app, R.string.a11y_update_app, R.string.a11y_open_app, R.string.a11y_queued_app, R.string.a11y_downloading_app, R.string.a11y_installing_app};
+    setContentDescription(m.getString(say[st], app.optString("name")));
   }
 
   @Override protected void onMeasure(int w, int h) { setMeasuredDimension(m.dp(88), m.dp(48)); }
@@ -319,11 +320,11 @@ class Seg extends LinearLayout {
 /** Material 3 navigation bar: tonal surface, pill indicator that springs open behind the active icon. */
 class NavBar extends LinearLayout {
   interface Pick { void on(int i); }
-  final Main m; final View[] ind; final ImageView[] icon; final TextView[] lab; final TextView[] badge; final int[] res, resF; int sel = -1; Pick pick;
+  final Main m; final View[] ind; final ImageView[] icon; final TextView[] lab; final TextView[] badge; final int[] res, resF, cnt; int sel = -1; Pick pick;
 
   NavBar(Main m, String[] names, int[] icons, int[] iconsF) {
     super(m);
-    this.m = m; res = icons; resF = iconsF;
+    this.m = m; res = icons; resF = iconsF; cnt = new int[names.length];
     setOrientation(HORIZONTAL); setBackgroundColor(m.sc); setClipChildren(false); setClipToPadding(false);
     ind = new View[names.length]; icon = new ImageView[names.length]; lab = new TextView[names.length]; badge = new TextView[names.length];
     for (int i = 0; i < names.length; i++) {
@@ -346,7 +347,9 @@ class NavBar extends LinearLayout {
     }
   }
 
-  void setBadge(int i, int n) { badge[i].setText(n > 99 ? "99+" : n + ""); badge[i].setVisibility(n > 0 ? View.VISIBLE : View.GONE); }
+  void setBadge(int i, int n) { badge[i].setText(n > 99 ? "99+" : n + ""); badge[i].setVisibility(n > 0 ? View.VISIBLE : View.GONE); cnt[i] = n; describe(i); }
+  /** What TalkBack reads: the tab name, its badge count, and whether it is the current tab. */
+  void describe(int j) { String s = lab[j].getText() + (cnt[j] > 0 ? ", " + cnt[j] : ""); getChildAt(j).setContentDescription(j == sel ? m.getString(R.string.a11y_selected, s) : s); }
 
   void select(int i, boolean animate) {
     for (int j = 0; j < ind.length; j++) {
@@ -359,6 +362,7 @@ class NavBar extends LinearLayout {
       else ind[j].animate().scaleX(s).alpha(a).setDuration(on ? 420 : 160).setInterpolator(on ? Fx.SOFT : null).start();
     }
     sel = i;
+    for (int j = 0; j < ind.length; j++) describe(j);
   }
 }
 
