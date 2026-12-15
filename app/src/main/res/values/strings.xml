@@ -13,6 +13,9 @@
     <!-- Notifications -->
     <string name="channel_updates">Updates</string>
     <string name="channel_downloads">Downloads</string>
+    <string name="channel_finish">Installs waiting for you</string>
+    <string name="channel_done">Finished installs</string>
+    <string name="notif_update_all">Update all</string>
     <string name="notif_one_update">1 update ready</string>
     <string name="notif_n_updates">%d updates ready</string>
 
@@ -34,6 +37,8 @@
     <string name="set_ask_sub">Confirm each install or update before it downloads</string>
     <string name="set_proxy">Image helper</string>
     <string name="set_proxy_sub">Faster screenshots and more icons. wsrv.nl sees your IP address</string>
+    <string name="set_quiet">Update without asking twice</string>
+    <string name="set_quiet_sub">Skip Android’s prompt for apps Yunoball installed</string>
     <string name="set_refresh">Check for updates now</string>
     <string name="set_refresh_sub">Reload the catalog and look for new versions</string>
     <string name="set_storage">Storage and sources</string>

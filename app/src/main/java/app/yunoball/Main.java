@@ -2,13 +2,9 @@ package app.yunoball;
 
 import android.animation.ValueAnimator;
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.app.PendingIntent;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
-import android.content.pm.PackageInstaller;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
@@ -20,7 +16,6 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -47,7 +42,6 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -57,7 +51,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.security.MessageDigest;
 import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -122,15 +115,14 @@ public class Main extends Activity {
   }
 
   // ---------- state ----------
-  final ExecutorService bg = Executors.newFixedThreadPool(3);
-  // Downloads outlive the screen (changing theme or light/dark recreates it), so their state is shared.
-  static final ExecutorService dlx = Executors.newSingleThreadExecutor();
-  static volatile Main current; static volatile CountDownLatch latch; static volatile String[] installing;
-  /** The install Android is working on now: its session, whether it has finished, the file, and a confirm window waiting to be shown. */
-  static volatile int session = -1; static volatile boolean installDone; static volatile File installFile; static volatile long lastActive; static volatile Intent confirm;
-  static final Map<String, Integer> prog = new ConcurrentHashMap<>();
-  static final Set<String> cancelled = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
-  boolean resumed; Snack snack;
+  /** One set of pools for the whole process, never one per screen: a recreated screen must not leave threads behind. Idle threads end by themselves. */
+  static ThreadPoolExecutor pool(int n, java.util.concurrent.BlockingQueue<Runnable> q) {
+    ThreadPoolExecutor p = new ThreadPoolExecutor(n, n, 20, TimeUnit.SECONDS, q, new ThreadPoolExecutor.DiscardPolicy());
+    p.allowCoreThreadTimeOut(true); return p;
+  }
+  static final ExecutorService bg = pool(2, new java.util.concurrent.LinkedBlockingQueue<Runnable>());
+  static volatile Main current;
+  boolean resumed; Snack snack; final List<Pop> pops = new ArrayList<>(); Pop conflictPop;
   static final AtomicLong SEQ = new AtomicLong();
   /** Image jobs: visible things first (priority), newest request first within a priority. */
   static abstract class Job implements Runnable, Comparable<Job> {
@@ -138,25 +130,24 @@ public class Main extends Activity {
     Job(int p) { pri = p; }
     public int compareTo(Job o) { return pri != o.pri ? pri - o.pri : (seq < o.seq ? 1 : -1); }
   }
-  final ThreadPoolExecutor img = new ThreadPoolExecutor(6, 6, 0, TimeUnit.MILLISECONDS, new PriorityBlockingQueue<Runnable>());
-  final ThreadPoolExecutor shotPool = new ThreadPoolExecutor(3, 3, 0, TimeUnit.MILLISECONDS, new PriorityBlockingQueue<Runnable>());
-  String libSig = "";
+  static final ThreadPoolExecutor img = pool(4, new PriorityBlockingQueue<Runnable>()), shotPool = pool(2, new PriorityBlockingQueue<Runnable>());
+  String libSig = ""; int dataVersion;
   final Handler ui = new Handler(Looper.getMainLooper());
   final List<JSONObject> all = new ArrayList<>(), shown = new ArrayList<>(), upList = new ArrayList<>(), libList = new ArrayList<>();
-  final Set<String> upIds = new HashSet<>(), libIds = new HashSet<>(), ready = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
-  final Map<String, Integer> plates = new ConcurrentHashMap<>(), catCount = new HashMap<>();
+  final Set<String> upIds = new HashSet<>(), libIds = new HashSet<>(); static final Set<String> ready = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+  static final Map<String, Integer> plates = new ConcurrentHashMap<>(); final Map<String, Integer> catCount = new HashMap<>();
   final List<String> cats = new ArrayList<>();
   final List<BaseAdapter> adapters = new ArrayList<>();
   final List<ListView> lists = new ArrayList<>();
   final Set<Action> actions = Collections.newSetFromMap(new WeakHashMap<Action, Boolean>());
   Map<String, PackageInfo> inst = new HashMap<>();
   volatile Map<String, String> have = new HashMap<>(); // listing id -> installed package
-  final android.util.LruCache<String, Bitmap> bmps = new android.util.LruCache<String, Bitmap>((int) Math.min(48 << 20, Runtime.getRuntime().maxMemory() / 6)) {
+  static final android.util.LruCache<String, Bitmap> bmps = new android.util.LruCache<String, Bitmap>((int) Math.min(48 << 20, Runtime.getRuntime().maxMemory() / 6)) {
     @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
   };
 
   SharedPreferences prefs;
-  FrameLayout rootF, content, detailLayer, secret; NavBar nav;
+  FrameLayout rootF, content, detailLayer, secret; NavBar nav; int side, sideR, keyboard;
   final View[] pages = new View[4];
   int tab, top, bot;
   // theme tokens (Dinoy: neutral black and white, tonal surfaces)
@@ -164,7 +155,7 @@ public class Main extends Activity {
   int bg0, sc, sch, schh, fg, dim, line, outline, pri, onPri, secC;
   Typeface tfR, tfM, tfB, tfX, tfD;
   String cat = "All", query = ""; JSONObject sel;
-  LinearLayout dyn, upHead, libHead, chipRow; HorizontalScrollView chipScroll;
+  LinearLayout dyn, statusBox, body, upHead, libHead, chipRow; HorizontalScrollView chipScroll;
   Btn detailBtn; TextView stateLine; View detailTrash; EditText search; ImageView clearBtn;
   int taps; long lastTap, lastTick;
   ListView storeList;
@@ -274,7 +265,7 @@ public class Main extends Activity {
   void toast(final String s) {
     ui.post(new Runnable() { public void run() {
       Main m = current;
-      if (m != null && m.resumed) Snack.show(m, s); else Toast.makeText(getApplicationContext(), s, Toast.LENGTH_LONG).show();
+      if (m != null && m.resumed) Snack.show(m, s); else Installer.later = s; // shown when Yunoball is in front again
     } });
   }
   void web(String u) { try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(u))); } catch (Exception e) { toast(u); } }
@@ -286,7 +277,7 @@ public class Main extends Activity {
 
   void act(JSONObject a) {
     String id = a.optString("id");
-    if (prog.containsKey(id)) { cancelled.add(id); toast(prog.get(id) > 100 ? "Cancelling the install…" : "Cancelling…"); return; }
+    if (Installer.prog.containsKey(id)) { toast("Cancelling…"); Installer.cancel(id); return; }
     if (libIds.contains(id) && !upIds.contains(id)) { openApp(a); return; }
     askThenInstall(a);
   }
@@ -294,21 +285,21 @@ public class Main extends Activity {
   /** One clear "install this?" question before anything downloads (can be switched off in Settings). */
   void askThenInstall(final JSONObject a) {
     if (!canInstall() || !prefs.getBoolean("askinstall", true)) { enqueue(a); return; } // without the permission, enqueue asks for it first
-    boolean up = upIds.contains(a.optString("id")); String v = a.optString("ver");
-    new AlertDialog.Builder(this).setTitle((up ? "Update " : "Install ") + a.optString("name") + "?")
-        .setMessage("Yunoball will download " + (v.isEmpty() ? "the latest version" : "version " + v) + ", then Android asks you to confirm. You can cancel at any point.")
-        .setPositiveButton(up ? "Update" : "Install", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { enqueue(a); } })
-        .setNegativeButton("Cancel", null).show();
+    boolean up = upIds.contains(a.optString("id")); String v = a.optString("ver"), size = a.optString("size");
+    new Pop(this, up ? R.drawable.ic_arrow_up : R.drawable.ic_download, (up ? "Update " : "Install ") + a.optString("name") + "?",
+        (v.isEmpty() ? "Latest version" : "Version " + v) + (size.isEmpty() ? "" : "  ·  " + size) + "\nYou can cancel at any point.")
+        .button(up ? "Update" : "Install", new Runnable() { public void run() { enqueue(a); } })
+        .button("Cancel", null).open();
   }
   /** Before anything downloads: explain the one switch Android needs, send the person there, and carry on when they come back. */
   void permissionDialog(final String pend, String what) {
-    new AlertDialog.Builder(this).setTitle("Allow installing apps")
-        .setMessage("Android needs your OK before Yunoball can install " + what + ".\n\nTap Continue, switch on \u201cAllow from this source\u201d, then press Back. Yunoball carries on by itself.")
-        .setPositiveButton("Continue", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+    new Pop(this, R.drawable.ic_shield, "Allow installing apps",
+        "Android needs your OK before Yunoball can install " + what + ".\n\nTap Continue, switch on \u201cAllow from this source\u201d, then press Back. Yunoball carries on by itself.")
+        .button("Continue", new Runnable() { public void run() {
           prefs.edit().putString("pend", pend).apply();
           try { startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))); }
           catch (Exception e) { try { startActivity(new Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)); } catch (Exception x) { prefs.edit().remove("pend").apply(); toast("Open Settings > Apps > Special access > Install unknown apps."); } } } })
-        .setNegativeButton("Not now", null).show();
+        .button("Not now", null).open();
   }
   /** Back from the settings page: if the switch is on, reopen the app and start where the person left off. */
   void resumePending() {
@@ -324,7 +315,7 @@ public class Main extends Activity {
   void loadPic(final Pic v, String raw, final int px, String name, final int pri) {
     final String u = raw == null ? "" : raw.trim().replaceFirst("^http://", "https://");
     v.bind(u, name);
-    if (u.isEmpty()) return;
+    if (u.isEmpty()) { if (v.onFail != null) ui.post(v.onFail); return; }
     final String ck = u + "@" + px;
     Bitmap c = bmps.get(ck);
     if (c != null) { Integer pl = plates.get(ck); v.setBmp(c, pl == null ? 0 : pl, false); return; }
@@ -336,13 +327,13 @@ public class Main extends Activity {
           if (!u.equals(v.url)) return;
           if (!f.exists()) {
             f.getParentFile().mkdirs();
-            if (dead.exists() && System.currentTimeMillis() - dead.lastModified() < 3600000L) return; // the server said no a moment ago
+            if (dead.exists() && System.currentTimeMillis() - dead.lastModified() < 3600000L) { failed(v, u); return; } // the server said no a moment ago
             File t = File.createTempFile("img", ".t", f.getParentFile());
             try {
               InputStream in = null;
               try { in = getAssets().open("icons/" + key(u) + ".png"); } catch (IOException none) { }
               if (in == null) in = fetchImage(u, shot, dead);
-              if (in == null) return;
+              if (in == null) { failed(v, u); return; }
               copy(in, new FileOutputStream(t)); t.renameTo(f);
             } finally { t.delete(); }
           }
@@ -357,9 +348,14 @@ public class Main extends Activity {
           bmps.put(ck, b); plates.put(ck, plate); ready.add(key(u));
           ui.post(new Runnable() { public void run() { if (u.equals(v.url)) v.setBmp(b, plate, anim); } });
         } catch (OutOfMemoryError e) { bmps.evictAll(); }
-        catch (Exception e) { /* keeps the placeholder */ }
+        catch (Throwable e) { /* keeps the placeholder; a failed picture must never kill its worker thread */ }
       }
     });
+  }
+  void failed(final Pic v, final String u) { ui.post(new Runnable() { public void run() { if (u.equals(v.url) && v.onFail != null) v.onFail.run(); } }); }
+  /** Looks for look-alike pictures in the project's files, once in a while, when this app's pictures are missing or broken. */
+  void healApp(final JSONObject a) {
+    Heal.check(this, a, new Runnable() { public void run() { for (BaseAdapter b : adapters) b.notifyDataSetChanged(); if (sel != null && sel.optString("id").equals(a.optString("id"))) rebuildDetail(); } });
   }
   /** Other places to look for a listing's picture, tried before the listed one. Keyed by the listed icon address. */
   static final Map<String, String[]> alt = new ConcurrentHashMap<>();
@@ -396,6 +392,7 @@ public class Main extends Activity {
   @Override public void onCreate(Bundle s) {
     super.onCreate(s);
     current = this;
+    Installer.init(this);
     prefs = getSharedPreferences("y", 0);
     token = prefs.getString("ghtoken", "");
     bg.execute(new Runnable() { public void run() { purgeOld(); } });
@@ -403,7 +400,6 @@ public class Main extends Activity {
     final Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
     CrashLog.ver = buildInfo();
     if (!(old instanceof CrashLog)) Thread.setDefaultUncaughtExceptionHandler(new CrashLog(crash, old));
-    img.setRejectedExecutionHandler(new ThreadPoolExecutor.DiscardPolicy()); shotPool.setRejectedExecutionHandler(new ThreadPoolExecutor.DiscardPolicy());
     int mode = prefs.getInt("mode", 0); // 0 system, 1 light, 2 dark
     boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     tokens(mode == 2 || (mode == 0 && night));
@@ -416,6 +412,7 @@ public class Main extends Activity {
     tv = getPackageManager().hasSystemFeature("android.software.leanback"); if (tv) cat = "TV";
     getWindow().setBackgroundDrawable(new ColorDrawable(bg0)); getWindow().setStatusBarColor(0); getWindow().setNavigationBarColor(0);
     getWindow().getDecorView().setSystemUiVisibility(1792 | (dark ? 0 : (8192 | 16)));
+    if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false); // so the keyboard height reaches us
 
     rootF = new FrameLayout(this); rootF.setBackgroundColor(bg0);
     rootF.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() { // keep D-pad focus inside the top-most screen
@@ -425,37 +422,48 @@ public class Main extends Activity {
     content = new FrameLayout(this); rootF.addView(content, -1, -1);
     setContentView(rootF);
     rootF.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
-      public WindowInsets onApplyWindowInsets(View v, WindowInsets i) { top = i.getSystemWindowInsetTop(); bot = i.getSystemWindowInsetBottom(); insets(); if (repos != null) repos.setPadding(0, top, 0, 0); if (terms != null) terms.setPadding(0, top, 0, 0); return i; }
+      @SuppressWarnings("deprecation")
+      public WindowInsets onApplyWindowInsets(View v, WindowInsets i) {
+        if (Build.VERSION.SDK_INT >= 30) {
+          android.graphics.Insets b = i.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+          top = b.top; bot = b.bottom; side = b.left; sideR = b.right; keyboard = Math.max(0, i.getInsets(WindowInsets.Type.ime()).bottom - b.bottom);
+        } else {
+          top = i.getSystemWindowInsetTop(); bot = i.getStableInsetBottom(); side = i.getSystemWindowInsetLeft(); sideR = i.getSystemWindowInsetRight();
+          keyboard = Math.max(0, i.getSystemWindowInsetBottom() - bot);
+        }
+        rootF.setPadding(side, 0, sideR, keyboard); // nothing hides behind the keyboard or a camera cut-out
+        if (nav != null) nav.setVisibility(keyboard > 0 ? View.GONE : View.VISIBLE);
+        insets(); if (repos != null) repos.setPadding(0, top, 0, 0); if (terms != null) terms.setPadding(0, top, 0, 0); return i; }
     });
     buildNav();
     tab = resumeTab;
     int want = getIntent().getIntExtra("tab", -1); // the "updates ready" notification opens the Updates tab
     if (want >= 0 && want < 4) { tab = want; getIntent().removeExtra("tab"); }
-    for (int i = 0; i < 4; i++) page(i);
-    showTab(tab, false);
+    showTab(tab, false); // other tabs are built the first time they are opened
     new File(getCacheDir(), "ic").mkdirs();
     bg.execute(new Runnable() { public void run() { String[] l = new File(getCacheDir(), "ic").list(); if (l != null) for (String x : l) if (!x.endsWith(".t")) ready.add(x); } });
-    load(false); selfUpdate(false);
+    load(false); selfUpdate(false); justUpdated(); wantUpdateAll(getIntent()); sharedLink(getIntent());
     if (!prefs.getBoolean("onboarded", false)) openRepos(); else askNotify();
     Updates.schedule(this);
     bg.execute(new Runnable() { public void run() { trimIcons(); } });
     if (crash.exists()) try {
       final String log = read(crash); crash.delete();
-      new AlertDialog.Builder(this, dark ? R.style.DlgDark : R.style.DlgLight).setTitle("Yunoball closed unexpectedly").setMessage("Share the error report so it can be fixed?")
-        .setPositiveButton("Share", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, log), "Share report")); } })
-        .setNegativeButton("No", null).show();
+      new Pop(this, R.drawable.ic_info, "Yunoball closed unexpectedly", "Share the error report so it can be fixed?")
+          .button("Share report", new Runnable() { public void run() { startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, log), "Share report")); } })
+          .button("No thanks", null).open();
     } catch (Exception e) { }
     rootF.requestApplyInsets();
     if (tv) rootF.post(new Runnable() { public void run() { if (rootF.findFocus() == null && nav != null) nav.getChildAt(tab).requestFocus(); } }); // a remote has nothing to tap: start on the tab bar
   }
   @Override protected void onResume() {
-    super.onResume(); resumed = true; current = this; lastActive = System.currentTimeMillis();
-    ((android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel(3);
-    Intent c = confirm; if (c != null) { confirm = null; try { startActivity(c); } catch (Exception e) { toast("Could not open the installer."); } }
+    super.onResume(); resumed = true; current = this; Installer.lastActive = System.currentTimeMillis();
+    Notes.cancel(this, Notes.FINISH);
+    showConfirm(); showConflict();
+    final String late = Installer.later; if (late != null) { Installer.later = null; rootF.post(new Runnable() { public void run() { Snack.show(Main.this, late); } }); }
     if (dataReady) { refreshInstalled(); resumePending(); selfUpdate(false); }
   }
   @Override protected void onPause() { super.onPause(); resumed = false; }
-  @Override protected void onDestroy() { super.onDestroy(); if (current == this) current = null; img.shutdownNow(); shotPool.shutdownNow(); }
+  @Override protected void onDestroy() { super.onDestroy(); if (current == this) current = null; for (Pop d : pops) if (d.isShowing()) d.dismiss(); img.getQueue().clear(); shotPool.getQueue().clear(); }
   @Override public void onConfigurationChanged(Configuration c) {
     super.onConfigurationChanged(c);
     for (BaseAdapter b : adapters) b.notifyDataSetChanged();
@@ -526,9 +534,11 @@ public class Main extends Activity {
   void showTab(int k, boolean animate) {
     int old = tab; tab = k; resumeTab = k;
     if (k == 3 && old != 3 && pages[3] != null) { if (pages[3].getParent() != null) content.removeView(pages[3]); pages[3] = settingsPage(); pages[3].setPadding(0, top, 0, 0); }
+    page(k);
     nav.select(k, animate);
     for (int i = 0; i < 4; i++) {
       final View v = pages[i];
+      if (v == null) continue;
       if (i == k) {
         if (v.getParent() == null) content.addView(v, -1, -1);
         v.setVisibility(View.VISIBLE); v.animate().cancel();
@@ -611,6 +621,7 @@ public class Main extends Activity {
     }
     void bind(JSONObject app, int mode) {
       a = app; String nm = app.optString("name");
+      pic.onFail = new Runnable() { public void run() { healApp(a); } };
       loadPic(pic, app.optString("icon"), dp(52), nm, 0);
       name.setText(nm); pic.setContentDescription(nm);
       String id = app.optString("id"), ver = app.optString("ver"); PackageInfo pi = inst.get(pkg(app)); String s;
@@ -642,14 +653,14 @@ public class Main extends Activity {
     chipScroll = hscroll(chipRow); chipScroll.setVisibility(View.GONE);
     pg.addView(chipScroll, new LinearLayout.LayoutParams(-1, -2));
 
-    dyn = box(1);
+    dyn = box(1); statusBox = box(1); body = box(1); dyn.addView(statusBox); dyn.addView(body);
     storeList = list(new Rows(shown, 0), dyn); pg.addView(storeList, new LinearLayout.LayoutParams(-1, 0, 1));
     search.addTextChangedListener(new TextWatcher() {
       public void beforeTextChanged(CharSequence a, int b, int c, int d) {}
       public void afterTextChanged(Editable e) {}
       public void onTextChanged(CharSequence a, int b, int c, int d) {
         query = a.toString(); clearBtn.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
-        ui.removeCallbacks(searchRun); ui.postDelayed(searchRun, 200);
+        ui.removeCallbacks(searchRun); ui.postDelayed(searchRun, 120);
       }
     });
     chips(); filter(); dynamic();
@@ -690,7 +701,7 @@ public class Main extends Activity {
     for (JSONObject a : all) if (fv ? fs.contains(a.optString("id")) : !a.optBoolean("mod") && a.optString("cat").equalsIgnoreCase(c) && !a.optString("icon").isEmpty()) items.add(a);
     if (items.size() < (fv ? 1 : 3)) return;
     Collections.sort(items, new Comparator<JSONObject>() { public int compare(JSONObject x, JSONObject y) { return rank(x) - rank(y); } });
-    section(dyn, fv ? getString(R.string.cat_favorites) : c, "See all", new Runnable() { public void run() { setCat(c); } });
+    section(body, fv ? getString(R.string.cat_favorites) : c, "See all", new Runnable() { public void run() { setCat(c); } });
     LinearLayout row = box(0); row.setPadding(dp(16), dp(2), dp(8), dp(4));
     for (int i = 0; i < items.size() && i < 14; i++) {
       final JSONObject a = items.get(i);
@@ -702,7 +713,7 @@ public class Main extends Activity {
       tap(t, new Runnable() { public void run() { openDetail(a); } }); lift(t);
       row.addView(t, lp(dp(112), -2, 0, 0, 8, 0));
     }
-    dyn.addView(hscroll(row));
+    body.addView(hscroll(row));
   }
 
   /** Home: greeting, updates banner, featured carousel, browse tiles, shelves. */
@@ -716,31 +727,31 @@ public class Main extends Activity {
       c.addView(utx, lp(0, -2, 16, 0, 8, 0)); ((LinearLayout.LayoutParams) utx.getLayoutParams()).weight = 1;
       c.addView(new Btn(this, "Update all", Btn.INV, 0, false, new Runnable() { public void run() { updateAll(); } }));
       tap(c, new Runnable() { public void run() { showTab(1, true); } }); lift(c);
-      dyn.addView(c, lp(-1, -2, 16, 18, 16, 0));
+      body.addView(c, lp(-1, -2, 16, 18, 16, 0));
     }
 
     if (dataReady && all.isEmpty() && loading == null) {
-      dyn.addView(dimTx(enabled().isEmpty() ? "No sources are on, so there are no apps yet." : "Nothing loaded. Check your connection.", 15, 1), lp(-1, -2, 24, 32, 24, 16));
-      dyn.addView(new Btn(this, "Choose sources", Btn.FILLED, 0, true, new Runnable() { public void run() { openRepos(); } }), lp(-1, -2, 24, 0, 24, 0));
+      body.addView(dimTx(enabled().isEmpty() ? "No sources are on, so there are no apps yet." : "Nothing loaded. Check your connection.", 15, 1), lp(-1, -2, 24, 32, 24, 16));
+      body.addView(new Btn(this, "Choose sources", Btn.FILLED, 0, true, new Runnable() { public void run() { openRepos(); } }), lp(-1, -2, 24, 0, 24, 0));
     }
     if (!all.isEmpty()) {
       List<JSONObject> pool = new ArrayList<>();
       for (JSONObject a : all) { JSONArray s = a.optJSONArray("shots"); if (!a.optBoolean("mod") && s != null && s.length() > 0 && !a.optString("icon").isEmpty() && !a.optString("icon").endsWith(".svg") && !a.optString("sum").isEmpty()) pool.add(a); }
       Collections.sort(pool, new Comparator<JSONObject>() { public int compare(JSONObject x, JSONObject y) { return y.optString("updated").compareTo(x.optString("updated")); } });
       if (pool.size() >= 2) {
-        section(dyn, pool.get(0).optString("updated").isEmpty() ? "Featured" : "Recently updated", null, null);
+        section(body, pool.get(0).optString("updated").isEmpty() ? "Featured" : "Recently updated", null, null);
         LinearLayout row = box(0); row.setPadding(dp(16), 0, dp(16), 0);
         int cw = Math.min(dp(420), getResources().getDisplayMetrics().widthPixels - dp(56)), k = 0;
         for (final JSONObject a : pool) {
           if (k >= 5) break;
           View bn = banner(a); bn.setMinimumHeight(dp(156)); row.addView(bn, lp(cw, -1, 0, 0, 10, 0)); k++;
         }
-        Snap sn = new Snap(this, cw + dp(10)); sn.addView(row); dyn.addView(sn);
+        Snap sn = new Snap(this, cw + dp(10)); sn.addView(row); body.addView(sn);
       }
 
       shelf("Favorites");
       if (!cats.isEmpty()) {
-        section(dyn, "Browse", null, null);
+        section(body, "Browse", null, null);
         LinearLayout grid = box(1); grid.setPadding(dp(12), 0, dp(12), 0);
         List<String> tiles = new ArrayList<>(cats); if (hasMods) tiles.add(0, "Mods");
         int shownCats = Math.min(12, tiles.size());
@@ -760,11 +771,11 @@ public class Main extends Activity {
           }
           grid.addView(r);
         }
-        dyn.addView(grid);
-        if (tiles.size() > shownCats) dyn.addView(new Btn(this, "All categories", Btn.TONAL, 0, true, new Runnable() { public void run() { categorySheet(); } }), lp(-1, -2, 16, 8, 16, 0));
+        body.addView(grid);
+        if (tiles.size() > shownCats) body.addView(new Btn(this, "All categories", Btn.TONAL, 0, true, new Runnable() { public void run() { categorySheet(); } }), lp(-1, -2, 16, 8, 16, 0));
       }
       for (int i = 0; i < cats.size() && i < 5; i++) shelf(cats.get(i));
-      dyn.addView(gap(16));
+      body.addView(gap(16));
     }
   }
 
@@ -774,12 +785,12 @@ public class Main extends Activity {
     String sub = !query.isEmpty() ? shown.size() + " for “" + query.trim() + "”" : (dataReady ? n(shown.size()) + " apps" : "");
     LinearLayout t = box(1); t.setPadding(dp(24), dp(10), dp(24), dp(8));
     t.addView(tx(title, 30, 3)); if (!sub.isEmpty()) t.addView(dimTx(sub, 14, 1), lp(-2, -2, 0, 6, 0, 0));
-    dyn.addView(t);
-    if (shown.size() > 1) dyn.addView(new Btn(this, getString(R.string.sort_label, sortName(prefs.getInt("sort", 0))), Btn.OUTLINE, R.drawable.ic_tune, false, new Runnable() { public void run() { sortSheet(); } }), lp(-2, -2, 24, 4, 24, 8));
+    body.addView(t);
+    if (shown.size() > 1) body.addView(new Btn(this, getString(R.string.sort_label, sortName(prefs.getInt("sort", 0))), Btn.OUTLINE, R.drawable.ic_tune, false, new Runnable() { public void run() { sortSheet(); } }), lp(-2, -2, 24, 4, 24, 8));
     if (dataReady && shown.isEmpty()) {
       final List<String> off = query.isEmpty() ? new ArrayList<String>() : moreSources();
-      if (off.isEmpty()) emptyState(dyn, R.drawable.ic_search, "Nothing found", "", null, null);
-      else emptyState(dyn, R.drawable.ic_search, "Nothing found", "F-Droid and IzzyOnDroid list many more open-source apps. The first download is large.", "Search them too", new Runnable() { public void run() { addSources(off); } });
+      if (off.isEmpty()) emptyState(body, R.drawable.ic_search, "Nothing found", query.isEmpty() ? "" : "Know where it lives? Paste its GitHub link and Yunoball adds it.", query.isEmpty() ? null : "Add an app", new Runnable() { public void run() { Adder.open(Main.this, null); } });
+      else emptyState(body, R.drawable.ic_search, "Nothing found", "F-Droid and IzzyOnDroid list many more open-source apps. The first download is large.", "Search them too", new Runnable() { public void run() { addSources(off); } });
     }
   }
   /** The built-in repositories that are still switched off. */
@@ -788,8 +799,15 @@ public class Main extends Activity {
     for (String[] x : Sources.BUILT_IN) if (!x[0].equals(CATALOG) && !on.contains(x[0])) l.add(x[0]);
     return l;
   }
+  /** Puts one project link into this phone's own list, with the category that was chosen. */
+  void addLocal(String link, String category, String icon, List<String> shots) {
+    Set<String> r = pref("repos"), on = pref("on"); r.add(link); on.add(link);
+    try { prefs.edit().putString("lmed_" + link, new JSONObject().put("icon", icon).put("shots", new JSONArray(shots)).toString()).apply(); } catch (JSONException e) { }
+    prefs.edit().putStringSet("repos", r).putStringSet("on", on).putString("lcat_" + link, category).putBoolean("onboarded", true).apply();
+    closeSheet(); toast("Added. Finding its details\u2026"); load(false);
+  }
   void addSources(List<String> more) {
-    if (prefs.getBoolean("wifi", false) && metered()) { toast("Wi-Fi only is on."); return; }
+    if (prefs.getBoolean("wifi", false) && Installer.metered()) { toast("Wi-Fi only is on."); return; }
     Set<String> on = pref("on"); on.addAll(more); prefs.edit().putStringSet("on", on).apply();
     hideKb(); toast("Adding more apps…"); load(false);
   }
@@ -805,18 +823,17 @@ public class Main extends Activity {
 
   void dynamic() {
     if (dyn == null) return;
-    dyn.removeAllViews();
+    body.removeAllViews();
     boolean home = query.isEmpty() && cat.equals("All");
     if (chipScroll != null) chipScroll.setVisibility(home ? View.GONE : View.VISIBLE);
     statusCard();
-    if (loading != null && all.isEmpty()) dyn.addView(new Skeleton(this, 6), new LinearLayout.LayoutParams(-1, -2));
+    if (!dataReady || loading != null && all.isEmpty()) body.addView(new Skeleton(this, 7), new LinearLayout.LayoutParams(-1, -2));
     if (home) homeSections(); else listHeader();
-    if (!dataReady) dyn.addView(new Skeleton(this, 7), new LinearLayout.LayoutParams(-1, -2));
-    if (home && dataReady && !homeAnimated && anim) {
+    if (home && dataReady && !all.isEmpty() && !homeAnimated && anim) {
       homeAnimated = true;
-      for (int i = 0; i < dyn.getChildCount(); i++) {
-        View v = dyn.getChildAt(i); v.setAlpha(0); v.setTranslationY(dp(18));
-        v.animate().alpha(1).translationY(0).setStartDelay(60L * Math.min(i, 6)).setDuration(520).setInterpolator(new DecelerateInterpolator(2.4f)).start();
+      for (int i = 0; i < body.getChildCount(); i++) {
+        View v = body.getChildAt(i); v.setAlpha(0); v.setTranslationY(dp(18));
+        v.animate().alpha(1).translationY(0).setStartDelay(40L * Math.min(i, 5)).setDuration(320).setInterpolator(new DecelerateInterpolator(2.4f)).start();
       }
     }
   }
@@ -834,7 +851,7 @@ public class Main extends Activity {
     final String qq = q; final int so = prefs.getInt("sort", 0);
     Collections.sort(shown, new Comparator<JSONObject>() {
       public int compare(JSONObject x, JSONObject y) {
-        if (so == 0 && !qq.isEmpty()) { int p = x.optString("name").toLowerCase().startsWith(qq) ? 0 : 1, r = y.optString("name").toLowerCase().startsWith(qq) ? 0 : 1; if (p != r) return p - r; }
+        if (so == 0 && !qq.isEmpty()) { int p = x.optString("_n").startsWith(qq) ? 0 : 1, r = y.optString("_n").startsWith(qq) ? 0 : 1; if (p != r) return p - r; }
         if (so == 1) { int d = y.optString("updated").compareTo(x.optString("updated")); if (d != 0) return d; }
         else if (so >= 2) { int d = x.optString("name").compareToIgnoreCase(y.optString("name")); if (d != 0) return so == 2 ? d : -d; }
         return rank(x) - rank(y);
@@ -972,6 +989,7 @@ public class Main extends Activity {
     flag(g, R.drawable.ic_wifi, getString(R.string.set_bgdata), getString(R.string.set_bgdata_sub), "bgany", false, new Runnable() { public void run() { Updates.reschedule(Main.this); } });
     flag(g, R.drawable.ic_wifi, getString(R.string.set_wifi), getString(R.string.set_wifi_sub), "wifi", false, null);
     flag(g, R.drawable.ic_download, getString(R.string.set_ask), getString(R.string.set_ask_sub), "askinstall", true, null);
+    if (Build.VERSION.SDK_INT >= 31) flag(g, R.drawable.ic_done_all, getString(R.string.set_quiet), getString(R.string.set_quiet_sub), "quiet", true, null);
 
     flag(g, R.drawable.ic_bolt, getString(R.string.set_proxy), getString(R.string.set_proxy_sub), "proxy", false, null);
     row(g, R.drawable.ic_shield, getString(R.string.token_title), getString(R.string.token_row_sub), getString(prefs.getString("ghtoken", "").isEmpty() ? R.string.state_off : R.string.state_on), null, new Runnable() { public void run() { tokenSheet(); } });
@@ -1051,7 +1069,7 @@ public class Main extends Activity {
     row(g, R.drawable.ic_database, "Repositories", null, enabled().size() + " on", null, new Runnable() { public void run() { closeSheet(); openRepos(); } });
     row(g, R.drawable.ic_download, getString(R.string.backup_title), getString(R.string.backup_sub), null, null, new Runnable() { public void run() { closeSheet(); backup(); } });
     row(g, R.drawable.ic_arrow_up, getString(R.string.restore_title), getString(R.string.restore_sub), null, null, new Runnable() { public void run() { closeSheet(); restore(); } });
-    final TextView dl = row(g, R.drawable.ic_trash, "Delete downloaded installers", "Kept when an install is cancelled or fails", "", null, new Runnable() { public void run() { long n = deleteDownloads(); toast("Deleted " + (n / 1048576) + " MB."); closeSheet(); } });
+    final TextView dl = row(g, R.drawable.ic_trash, "Delete downloaded installers", "Kept when an install is cancelled or fails", "", null, new Runnable() { public void run() { if (Installer.busy()) { toast("Wait for the current download to finish."); return; } long n = deleteDownloads(); toast("Deleted " + (n / 1048576) + " MB."); closeSheet(); } });
     bg.execute(new Runnable() { public void run() { final long b = downloadsSize(); ui.post(new Runnable() { public void run() { dl.setText(b / 1048576 + " MB"); } }); } });
     final TextView sz = row(g, R.drawable.ic_trash, "Clear cache", null, "", null, new Runnable() { public void run() { clearCache(); closeSheet(); } });
     bg.execute(new Runnable() { public void run() { final long b = size(new File(getCacheDir(), "ic")); ui.post(new Runnable() { public void run() { sz.setText(b / 1048576 + " MB"); } }); } });
@@ -1075,7 +1093,7 @@ public class Main extends Activity {
     link(g, R.drawable.ic_volunteer, "Donate", "Keep the project going on Ko-fi", DONATE);
     link(g, R.drawable.ic_star, "Star Yunoball on GitHub", "It helps other people find it", "https://github.com/" + REPO);
     link(g, R.drawable.ic_chat, "Join the Discord", "Talk to the people who make this", "https://discord.com/invite/B5scEa987Y");
-    link(g, R.drawable.ic_plus, "Request an app", "Open an issue on GitHub", "https://github.com/" + REPO + "/issues/new?template=app.yml");
+    row(g, R.drawable.ic_plus, "Add an app", "Paste a link. Yunoball does the rest", null, null, new Runnable() { public void run() { closeSheet(); Adder.open(Main.this, null); } });
     g = grp(c, "THIS APP");
     row(g, R.drawable.ic_external, "Share Yunoball", null, null, null, new Runnable() { public void run() {
       Intent i = new Intent(Intent.ACTION_SEND); i.setType("text/plain"); i.putExtra(Intent.EXTRA_TEXT, "Yunoball, a light store for open-source apps: https://github.com/" + REPO + "/releases/latest");
@@ -1084,7 +1102,7 @@ public class Main extends Activity {
   }
   void communitySheet() {
     LinearLayout g = grp(openSheet("Help and community"), null);
-    link(g, R.drawable.ic_plus, "Request an app", "Open an issue on GitHub", "https://github.com/" + REPO + "/issues/new?template=app.yml");
+    row(g, R.drawable.ic_plus, "Add an app", "Paste a link. Yunoball does the rest", null, null, new Runnable() { public void run() { closeSheet(); Adder.open(Main.this, null); } });
     link(g, R.drawable.ic_chat, "Join the Discord", "Talk to the people who make this", "https://discord.com/invite/B5scEa987Y");
     link(g, R.drawable.ic_volunteer, "Support the project", "ko-fi.com/wishismachine", "https://ko-fi.com/wishismachine");
   }
@@ -1106,8 +1124,8 @@ public class Main extends Activity {
   static long size(File d) { long s = 0; File[] f = d.listFiles(); if (f != null) for (File x : f) s += x.isDirectory() ? size(x) : x.length(); return s; }
   void clearCache() {
     File[] f = new File(getCacheDir(), "ic").listFiles(); if (f != null) for (File x : f) x.delete();
-    File[] g = getCacheDir().listFiles(); if (g != null) for (File x : g) if (x.getName().contains(".apk")) x.delete();
-    bmps.evictAll(); ready.clear(); toast("Cleared.");
+    File[] g = getCacheDir().listFiles(); if (g != null) for (File x : g) if (x.getName().contains(".apk") && !Installer.busy()) x.delete();
+    bmps.evictAll(); ready.clear(); Catalog.forget(); toast("Cleared.");
   }
   // ---------- secret ----------
   void secretTap() { long t = System.currentTimeMillis(); taps = t - lastTap < 600 ? taps + 1 : 1; lastTap = t; if (taps >= 7) { taps = 0; secretShow(); } }
@@ -1126,7 +1144,7 @@ public class Main extends Activity {
   // ---------- detail ----------
   void openDetail(JSONObject a) {
     if (sel != null) return;
-    sel = a; if (search != null) search.clearFocus(); hideKb();
+    sel = a; if (search != null) search.clearFocus(); hideKb(); healApp(a);
     detailLayer = new FrameLayout(this); detailLayer.setBackgroundColor(bg0); detailLayer.setClickable(true); detailLayer.setPadding(0, top, 0, 0);
     final ScrollView sv = new ScrollView(this); sv.setVerticalScrollBarEnabled(false); sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
     LinearLayout c = box(1); c.setPadding(0, dp(64), 0, dp(40) + bot); sv.addView(c); detailLayer.addView(sv, new FrameLayout.LayoutParams(colW(), -1, Gravity.CENTER_HORIZONTAL));
@@ -1134,7 +1152,7 @@ public class Main extends Activity {
     FrameLayout bk = iconBtn(R.drawable.ic_back, 0, "Back", new Runnable() { public void run() { closeDetail(); } });
     FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(dp(48), dp(48)); bp.leftMargin = dp(8); bp.topMargin = dp(8); detailLayer.addView(bk, bp);
     final JSONObject aa = a;
-    FrameLayout sh = iconBtn(R.drawable.ic_share, 0, "Share", new Runnable() { public void run() { Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, aa.optString("name") + " — " + aa.optString("id")); startActivity(Intent.createChooser(i, "Share")); } });
+    FrameLayout sh = iconBtn(R.drawable.ic_share, 0, "Share", new Runnable() { public void run() { String id = aa.optString("id"); Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, aa.optString("name") + " — " + (id.startsWith("https://") ? id.replaceAll("#.*", "") : "https://f-droid.org/packages/" + id + "/")); startActivity(Intent.createChooser(i, "Share")); } });
     FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.RIGHT); sp.rightMargin = dp(8); sp.topMargin = dp(8); detailLayer.addView(sh, sp);
     rootF.addView(detailLayer, -1, -1);
     detailLayer.setTranslationY(getResources().getDisplayMetrics().heightPixels);
@@ -1172,17 +1190,17 @@ public class Main extends Activity {
     Wrap extra = new Wrap(this, dp(8), dp(8)); extra.setPadding(dp(24), dp(12), dp(24), 0);
     extra.addView(new Btn(this, "What’s new", Btn.OUTLINE, 0, false, new Runnable() { public void run() { whatsNew(a); } }));
     extra.addView(new Btn(this, getString(isFav(a.optString("id")) ? R.string.fav_remove : R.string.fav_add), Btn.OUTLINE, R.drawable.ic_heart, false, new Runnable() { public void run() {
-      boolean on = toggleFav(a.optString("id")); toast(getString(on ? R.string.fav_added : R.string.fav_removed)); closeDetail(); } }));
-    if (apk(a.optString("id")) != null && !prog.containsKey(a.optString("id"))) extra.addView(new Btn(this, "Delete download", Btn.OUTLINE, 0, false, new Runnable() { public void run() {
-      File f = apk(a.optString("id")); if (f != null) f.delete(); prefs.edit().remove("dl_" + a.optString("id")).apply(); toast("Deleted the downloaded file."); refreshDetail(); } }));
+      boolean on = toggleFav(a.optString("id")); toast(getString(on ? R.string.fav_added : R.string.fav_removed)); rebuildDetail(); } }));
+    if (apk(a.optString("id")) != null && !Installer.prog.containsKey(a.optString("id"))) extra.addView(new Btn(this, "Delete download", Btn.OUTLINE, 0, false, new Runnable() { public void run() {
+      File f = apk(a.optString("id")); if (f != null) f.delete(); prefs.edit().remove("dl_" + a.optString("id")).apply(); toast("Deleted the downloaded file."); rebuildDetail(); } }));
     if (inst.get(pkg(a)) != null) {
       final String id = a.optString("id");
       extra.addView(new Btn(this, prefs.getBoolean("pin_" + id, false) ? "Unpin" : "Pin", Btn.OUTLINE, 0, false, new Runnable() { public void run() {
-        boolean on = !prefs.getBoolean("pin_" + id, false); prefs.edit().putBoolean("pin_" + id, on).apply(); toast(on ? "Pinned. No updates for this app." : "Unpinned."); refreshInstalled(); closeDetail(); } }));
+        boolean on = !prefs.getBoolean("pin_" + id, false); prefs.edit().putBoolean("pin_" + id, on).apply(); toast(on ? "Pinned. No updates for this app." : "Unpinned."); refreshInstalled(); rebuildDetail(); } }));
       if (upIds.contains(id)) extra.addView(new Btn(this, "Skip version", Btn.OUTLINE, 0, false, new Runnable() { public void run() {
-        prefs.edit().putString("skip_" + id, a.optString("ver")).apply(); toast("Skipped."); refreshInstalled(); closeDetail(); } }));
+        prefs.edit().putString("skip_" + id, a.optString("ver")).apply(); toast("Skipped."); refreshInstalled(); rebuildDetail(); } }));
       else if (!a.optString("ver").isEmpty() && a.optString("ver").equals(prefs.getString("skip_" + id, ""))) extra.addView(new Btn(this, "Undo skip", Btn.OUTLINE, 0, false, new Runnable() { public void run() {
-        prefs.edit().remove("skip_" + id).apply(); toast("This version is offered again."); refreshInstalled(); closeDetail(); } }));
+        prefs.edit().remove("skip_" + id).apply(); toast("This version is offered again."); refreshInstalled(); rebuildDetail(); } }));
       extra.addView(new Btn(this, getString(R.string.sign_button), Btn.OUTLINE, 0, false, new Runnable() { public void run() { signingSheet(a); } }));
       extra.addView(new Btn(this, "App info", Btn.OUTLINE, 0, false, new Runnable() { public void run() { appInfo(a); } }));
     }
@@ -1221,6 +1239,12 @@ public class Main extends Activity {
     }
     refreshDetail();
   }
+  /** Draws the open app page again in place, keeping the scroll position. */
+  void rebuildDetail() {
+    if (sel == null || detailLayer == null) return;
+    ScrollView sv = (ScrollView) detailLayer.getChildAt(0); LinearLayout c = (LinearLayout) sv.getChildAt(0);
+    c.removeAllViews(); buildDetail(c, sel);
+  }
   static String ago(String day) {
     try { long d = (System.currentTimeMillis() - new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse(day).getTime()) / 86400000L;
       return d < 1 ? "Updated today" : d == 1 ? "Updated yesterday" : "Updated " + d + " days ago"; } catch (Exception e) { return ""; }
@@ -1237,7 +1261,13 @@ public class Main extends Activity {
         }
       } catch (Exception e) { if (text.isEmpty()) text = "Could not load release notes. Try again later."; }
       final String out = meta + (text.isEmpty() ? "No release notes for this version." : text);
-      ui.post(new Runnable() { public void run() { if (sel == a) openSheet("What’s new").addView(tx(out, 14, 0), lp(-1, -2, 24, 12, 24, 0)); } });
+      ui.post(new Runnable() { public void run() {
+        if (sel != a) return;
+        String v = a.optString("ver");
+        LinearLayout c = openSheet("What’s new");
+        c.addView(dimTx(a.optString("name") + (v.isEmpty() ? "" : "  ·  version " + v), 14, 1), lp(-1, -2, 24, 4, 24, 0));
+        c.addView(Md.view(Main.this, out, 15), lp(-1, -2, 24, 16, 24, 0));
+      } });
     } });
   }
   /** The SHA-256 fingerprint of the installed copy (and of a kept download), so it can be compared with the developer's. */
@@ -1294,7 +1324,7 @@ public class Main extends Activity {
 
   // ---------- backup and restore ----------
   static final int REQ_BACKUP = 41, REQ_RESTORE = 42;
-  static final String[] BOOL_KEYS = {"mods", "autocheck", "wifi", "askinstall", "proxy", "anim", "bgany"}, SET_KEYS = {"on", "repos", "fav"};
+  static final String[] BOOL_KEYS = {"mods", "autocheck", "wifi", "askinstall", "proxy", "anim", "bgany", "quiet"}, SET_KEYS = {"on", "repos", "fav"};
   static boolean has(String[] a, String k) { for (String x : a) if (x.equals(k)) return true; return false; }
   /** Only these settings are saved: never download paths, tokens or anything tied to this one phone. */
   JSONObject exportPrefs() throws JSONException {
@@ -1350,7 +1380,7 @@ public class Main extends Activity {
           ByteArrayOutputStream o = new ByteArrayOutputStream();
           try (InputStream in = getContentResolver().openInputStream(u)) { byte[] b = new byte[8192]; for (int n; (n = in.read(b)) > 0; ) { o.write(b, 0, n); if (o.size() > 524288) throw new IOException("too big"); } }
           importPrefs(new JSONObject(o.toString("UTF-8")));
-          ui.post(new Runnable() { public void run() { Toast.makeText(getApplicationContext(), R.string.restore_done, Toast.LENGTH_SHORT).show(); recreate(); } });
+          Installer.later = getString(R.string.restore_done); ui.post(new Runnable() { public void run() { recreate(); } });
         }
       } catch (Exception e) { toast(getString(save ? R.string.backup_failed : R.string.restore_failed)); }
     } });
@@ -1387,7 +1417,7 @@ public class Main extends Activity {
   }
   void refreshDetail() {
     if (sel == null || detailBtn == null) return;
-    String id = sel.optString("id"); Integer p = prog.get(id); PackageInfo pi = inst.get(pkg(sel)); boolean has = libIds.contains(id);
+    String id = sel.optString("id"); Integer p = Installer.prog.get(id); PackageInfo pi = inst.get(pkg(sel)); boolean has = libIds.contains(id);
     if (p != null) detailBtn.set(p < 0 ? "Queued · tap to cancel" : p > 100 ? "Installing… · tap to cancel" : "Cancel  ·  " + p + "%", Btn.TONAL, 0);
     else if (apk(id) != null && (!has || upIds.contains(id))) detailBtn.set("Install", Btn.FILLED, R.drawable.ic_download);
     else if (upIds.contains(id)) detailBtn.set("Update", Btn.FILLED, R.drawable.ic_arrow_up);
@@ -1395,37 +1425,22 @@ public class Main extends Activity {
     else detailBtn.set("Get", Btn.FILLED, R.drawable.ic_download);
     detailTrash.setVisibility(has && p == null ? View.VISIBLE : View.GONE);
     boolean other = sel.optBoolean("mod") && pi != null && !has;
-    stateLine.setText(other ? "The official app is installed. Uninstall it before installing this mod." : has && pi != null ? "Installed v" + pi.versionName + (upIds.contains(id) ? "  ·  update ready" : "  ·  up to date") : pi != null ? "Another version of this app is installed" : "Not installed");
+    long[] sz = Installer.size.get(id);
+    stateLine.setText(p != null && p >= 0 && p <= 100 && sz != null ? "Downloading " + Notes.mb(sz[0]) + " of " + Notes.mb(sz[1])
+        : other ? "The official app is installed. Uninstall it before installing this mod." : has && pi != null ? "Installed v" + pi.versionName + (upIds.contains(id) ? "  ·  update ready" : "  ·  up to date") : pi != null ? "Another version of this app is installed" : "Not installed");
   }
 
   // ---------- data ----------
-  void add(List<JSONObject> to, String json, boolean custom) throws JSONException {
-    JSONArray a = new JSONArray(json);
-    for (int i = 0; i < a.length(); i++) addOne(to, a.getJSONObject(i), custom);
-  }
-  /** Reads a saved list one app at a time, so the whole file is never in memory as bytes and text on top of the apps. */
-  void addFile(List<JSONObject> to, File f, boolean custom) throws Exception {
-    try (android.util.JsonReader r = new android.util.JsonReader(new java.io.InputStreamReader(new java.io.BufferedInputStream(new FileInputStream(f), 65536), "UTF-8"))) {
-      r.beginArray();
-      while (r.hasNext()) addOne(to, (JSONObject) Sources.value(r), custom);
-      r.endArray();
-    }
-  }
-  void addOne(List<JSONObject> to, JSONObject o, boolean custom) throws JSONException {
-    o.put("custom", custom); o.put("cat", normCat(o.optString("cat")));
-    o.put("icon", Img.sharp(o.optString("icon"), false));
-    JSONArray s = o.optJSONArray("shots"); for (int j = 0; s != null && j < s.length(); j++) s.put(j, Img.sharp(s.optString(j), true));
-    JSONArray ix = o.optJSONArray("iconx");
-    if (ix != null && ix.length() > 0) { String[] x = new String[ix.length()]; for (int j = 0; j < x.length; j++) x[j] = ix.optString(j); alt.put(o.optString("icon"), x); }
-    o.put("_k", key(o.optString("icon")));
-    o.put("_p", Match.clean(o.optString("pkg")));
-    String notes = o.optString("notes"); if (notes.length() > 6000) o.put("notes", notes.substring(0, 6000)); // release notes are the biggest text in a listing
-    o.put("_h", (o.optString("name") + " " + o.optString("sum") + " " + o.optString("cat") + " " + o.optString("by") + " " + o.optString("pkg")).toLowerCase());
-    to.add(o);
-  }
   void show(final List<JSONObject> got, final boolean manual) {
     ui.post(new Runnable() {
       public void run() {
+        boolean same = dataReady && got.size() == all.size();
+        for (int i = 0; same && i < got.size(); i++) same = got.get(i) == all.get(i);
+        if (same) { // nothing changed: don't rebuild the screen under the person's finger
+          refreshInstalled(); if (manual) ui.postDelayed(new Runnable() { public void run() { toast(upList.isEmpty() ? "All up to date." : upList.size() + " updates available."); upHeader(); } }, 400);
+          return;
+        }
+        dataVersion++;
         all.clear(); all.addAll(got); catCount.clear();
         for (JSONObject a : all) { String c = a.optString("cat"); Integer v = catCount.get(c); catCount.put(c, v == null ? 1 : v + 1); }
         hasMods = false; for (JSONObject a : all) hasMods |= a.optBoolean("mod");
@@ -1438,10 +1453,13 @@ public class Main extends Activity {
       }
     });
   }
-  final ExecutorService loader = Executors.newSingleThreadExecutor();
+  static final ExecutorService loader = pool(1, new java.util.concurrent.LinkedBlockingQueue<Runnable>()), net = pool(3, new java.util.concurrent.LinkedBlockingQueue<Runnable>());
   volatile int gen;
   String loading; int step, steps; final Map<String, String> failed = new ConcurrentHashMap<>(); final Map<String, Integer> counts = new ConcurrentHashMap<>();
-  void status(final String s) { ui.post(new Runnable() { public void run() { loading = s; dynamic(); if (repos != null) drawRepos(); } }); }
+  void status(final String s) { ui.post(new Runnable() { public void run() {
+    boolean rebuild = all.isEmpty(); loading = s; // only the status card changes once apps are on screen
+    if (rebuild) dynamic(); else statusCard();
+    if (repos != null) drawRepos(); } }); }
   boolean isFav(String id) { return pref("fav").contains(id); }
   /** Flips the favorite flag and returns the new state. */
   boolean toggleFav(String id) {
@@ -1463,24 +1481,8 @@ public class Main extends Activity {
   Set<String> pref(String k) { return new HashSet<>(prefs.getStringSet(k, new HashSet<String>())); }
   /** Enabled sources in priority order: the first one to list an app wins. */
   List<String> enabled() { return Sources.enabled(prefs); }
-  File cacheOf(String u) { return new File(getFilesDir(), "src_" + Integer.toHexString(u.hashCode()) + ".json"); }
-  List<JSONObject> cached(List<String> urls) {
-    List<JSONObject> out = new ArrayList<>(); Set<String> seen = new HashSet<>();
-    for (String u : urls) try {
-      List<JSONObject> l = new ArrayList<>(); File f = cacheOf(u);
-      if (f.exists()) addFile(l, f, !Sources.builtIn(u));
-      else if (u.equals(CATALOG)) { ByteArrayOutputStream o = new ByteArrayOutputStream(); copy(getAssets().open("seed.json"), o); add(l, o.toString("UTF-8"), false); }
-      if (u.equals(CATALOG)) { List<JSONObject> own = new ArrayList<>(); add(own, Own.read(this), false); Own.merge(l, own); }
-      if (!prefs.getBoolean("mods", false)) for (int i = l.size() - 1; i >= 0; i--) if (l.get(i).optBoolean("mod")) l.remove(i);
-      if (f.exists() || u.equals(CATALOG)) counts.put(u, l.size());
-      for (JSONObject a : l) {
-        String id = a.optString("id"), p = a.optString("pkg");
-        if (!seen.contains(id) && (p.isEmpty() || !seen.contains(p))) out.add(a);
-      }
-      for (JSONObject a : l) { seen.add(a.optString("id")); if (!a.optString("pkg").isEmpty()) seen.add(a.optString("pkg")); }
-    } catch (Exception e) { cacheOf(u).delete(); prefs.edit().remove("etag_" + u).apply(); }
-    return out;
-  }
+  File cacheOf(String u) { return Catalog.cacheOf(this, u); }
+  List<JSONObject> cached(List<String> urls) { return Catalog.load(this, prefs, urls, counts); }
   void load(final boolean manual) {
     if (manual) toast("Checking…");
     final int g = ++gen; final List<String> urls = enabled();
@@ -1489,26 +1491,39 @@ public class Main extends Activity {
         if (g != gen) return;
         List<JSONObject> got = cached(urls);
         if (urls.isEmpty() || !manual && !got.isEmpty()) show(got, false);
-        boolean auto = manual || prefs.getBoolean("autocheck", true);
-        int n = 0;
-        for (String u : urls) {
-          n++;
-          if (g != gen) return;
-          if (!auto && cacheOf(u).exists()) continue;
-          Sources.found = 0; step = n; steps = urls.size(); status(Sources.name(u));
+        // While something is downloading, an automatic refresh waits: the connection and the phone are busy enough.
+        boolean auto = manual || prefs.getBoolean("autocheck", true) && !Installer.busy();
+        final List<String> todo = new ArrayList<>();
+        for (String u : urls) if (auto || !cacheOf(u).exists()) todo.add(u);
+        Sources.found.set(0); step = 0; steps = todo.size();
+        if (!todo.isEmpty()) status(names(todo));
+        // Every source at once, so one slow server no longer holds the others back.
+        java.util.concurrent.CompletionService<String> done = new java.util.concurrent.ExecutorCompletionService<>(net);
+        for (final String u : todo) done.submit(new java.util.concurrent.Callable<String>() { public String call() {
           if (u.equals(CATALOG)) try { Own.refresh(Main.this); } catch (Exception e) { /* the copy we have still works */ }
           for (int attempt = 1; attempt <= 2; attempt++) try { Sources.refresh(u, cacheOf(u), prefs); failed.remove(u); break; }
           catch (Exception e) { failed.put(u, Sources.reason(e)); if (!(e instanceof IOException)) break; }
-          if (g == gen) show(cached(urls), false);
+          return u;
+        } });
+        List<String> left = new ArrayList<>(todo);
+        for (int i = 0; i < todo.size(); i++) {
+          try { left.remove(done.take().get()); } catch (Exception e) { }
+          if (g != gen) return;
+          step = i + 1;
+          if (!left.isEmpty()) { status(names(left)); show(cached(urls), false); }
         }
         if (g != gen) return;
         status(null);
         if (urls.isEmpty()) return;
-        prefs.edit().putLong("last", System.currentTimeMillis()).apply(); show(cached(urls), manual);
+        if (auto) prefs.edit().putLong("last", System.currentTimeMillis()).apply();
+        show(cached(urls), manual);
       }
     });
   }
+  static String names(List<String> urls) { StringBuilder b = new StringBuilder(); for (String u : urls) { if (b.length() > 0) b.append(", "); b.append(Sources.name(u)); } return b.toString(); }
   void statusCard() {
+    if (statusBox == null) return;
+    statusBox.removeAllViews();
     List<String> on = enabled(); String bad = "";
     for (String u : on) if (failed.containsKey(u)) bad += (bad.isEmpty() ? "" : "\n") + Sources.name(u) + ": " + failed.get(u) + (cacheOf(u).exists() || u.equals(CATALOG) ? " (showing saved apps)" : "");
     if (loading == null && bad.isEmpty()) return;
@@ -1518,12 +1533,12 @@ public class Main extends Activity {
       final TextView live = dimTx(loading, 14, 1); c.addView(live, lp(-2, -2, 0, 4, 0, 14));
       final String who = loading;
       live.post(new Runnable() { public void run() { if (!live.isAttachedToWindow() || loading == null) return;
-        live.setText(who + (Sources.found > 0 ? "  ·  " + n(Sources.found) + " apps read" : "  ·  connecting")); live.postDelayed(this, 400); } });
+        int read = Sources.found.get(); live.setText(who + (read > 0 ? "  ·  " + n(read) + " apps read" : "  ·  connecting")); live.postDelayed(this, 400); } });
       LinearLayout bar = box(0);
       for (int i = 1; i <= steps; i++) {
-        View seg = new View(this); seg.setBackground(rr(i <= step ? fg : outline, 4));
+        View seg = new View(this); seg.setBackground(rr(i <= step + 1 ? fg : outline, 4));
         LinearLayout.LayoutParams q = lp(0, dp(6), i == 1 ? 0 : 6, 0, 0, 0); q.weight = 1; bar.addView(seg, q);
-        if (i == step && anim) { android.animation.ObjectAnimator o = android.animation.ObjectAnimator.ofFloat(seg, "alpha", 1f, .25f); o.setDuration(700); o.setRepeatMode(2); o.setRepeatCount(-1); o.start(); }
+        if (i == step + 1 && anim) { android.animation.ObjectAnimator o = android.animation.ObjectAnimator.ofFloat(seg, "alpha", 1f, .25f); o.setDuration(700); o.setRepeatMode(2); o.setRepeatCount(-1); o.start(); }
       }
       c.addView(bar, lp(-1, -2, 0, 0, 0, 0));
     }
@@ -1531,7 +1546,7 @@ public class Main extends Activity {
       c.addView(dimTx(bad, 13, 0), lp(-2, -2, 0, 6, 0, 12));
       c.addView(new Btn(this, "Try again", Btn.FILLED, 0, false, new Runnable() { public void run() { failed.clear(); load(true); } }), lp(-2, -2, 0, 0, 0, 0));
     }
-    dyn.addView(c, lp(-1, -2, 16, 16, 16, 0));
+    statusBox.addView(c, lp(-1, -2, 16, 16, 16, 0));
   }
 
   // ---------- sources screen (onboarding and settings) ----------
@@ -1651,328 +1666,162 @@ public class Main extends Activity {
         }
         ui.post(new Runnable() {
           public void run() {
-            inst = m; have = found; libList.clear(); libList.addAll(lib); upList.clear(); upList.addAll(up); libIds.clear(); upIds.clear();
+            inst = m; have = found; Installer.have = found; libList.clear(); libList.addAll(lib); upList.clear(); upList.addAll(up); libIds.clear(); upIds.clear();
             for (JSONObject a : lib) libIds.add(a.optString("id")); for (JSONObject a : up) upIds.add(a.optString("id"));
             if (nav != null) nav.setBadge(1, upList.size());
-            String sig = libIds.toString() + upIds + (all.isEmpty() ? 0 : System.identityHashCode(all.get(0)));
+            String sig = libIds.toString() + upIds + dataVersion;
             if (!sig.equals(libSig)) { libSig = sig; filter(); dynamic(); upHeader(); libHeader(); }
             refreshDetail();
+            if (updateAllWanted) { updateAllWanted = false; updateAll(); }
           }
         });
       }
     });
   }
-  void tick(boolean force) {
-    long t = System.currentTimeMillis(); if (!force && t - lastTick < 200) return; lastTick = t;
-    ui.post(new Runnable() { public void run() { Main m = current; if (m == null) return; for (Action b : new ArrayList<>(m.actions)) b.refresh(); m.refreshDetail(); } });
-  }
 
-  // ---------- install pipeline ----------
-  boolean metered() { try { return ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).isActiveNetworkMetered(); } catch (Exception e) { return false; } }
+  // ---------- installing (the work itself is in Installer) ----------
   void updateAll() {
     if (upList.isEmpty()) { toast("Nothing to update."); return; }
     if (!canInstall()) { permissionDialog("*", "your updates"); return; }
     if (!prefs.getBoolean("askinstall", true)) { updateAllNow(); return; }
-    new AlertDialog.Builder(this).setTitle("Update " + upList.size() + " apps?")
-        .setMessage("One at a time. Android asks you to confirm each one, and you can cancel any of them.")
-        .setPositiveButton("Update", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { updateAllNow(); } })
-        .setNegativeButton("Cancel", null).show();
+    Pop ask = new Pop(this, R.drawable.ic_updates, "Update " + upList.size() + (upList.size() == 1 ? " app?" : " apps?"), "One at a time. You can cancel any of them.");
+    for (JSONObject a : upList) ask.body.addView(dimTx("•  " + a.optString("name") + (a.optString("ver").isEmpty() ? "" : "  →  " + a.optString("ver")), 14, 1), lp(-1, -2, 0, 10, 0, 0));
+    ask.button("Update all", new Runnable() { public void run() { updateAllNow(); } }).button("Cancel", null).open();
   }
   void updateAllNow() {
+    if (prefs.getBoolean("wifi", false) && Installer.metered()) { toast("Wi-Fi only is on."); return; }
     toast("Updating " + upList.size() + " apps, one at a time.");
     for (JSONObject a : new ArrayList<>(upList)) enqueue(a);
   }
   void enqueue(final JSONObject a) {
-    final String id = a.optString("id"); if (prog.containsKey(id)) return;
+    final String id = a.optString("id"); if (Installer.prog.containsKey(id)) return;
     if (!canInstall()) { permissionDialog(id, a.optString("name")); return; }
-    if (prefs.getBoolean("wifi", false) && metered()) { toast("Wi-Fi only is on."); return; }
+    if (prefs.getBoolean("wifi", false) && Installer.metered()) { toast("Wi-Fi only is on."); return; }
     if (build(a) == null && id.startsWith("http") && !Sources.isLink(id)) { web(id); return; }
-    prog.put(id, -1); tick(true);
-    dlx.execute(new Runnable() {
-      public void run() {
-        try {
-          if (cancelled.remove(id)) throw new Exception("cancelled");
-          JSONObject b = build(a); String url, sha;
-          if (b != null) { url = b.optString("url"); sha = b.optString("sha"); } else { String[] r = release(a); url = r[0]; sha = r[1]; }
-          pipeline(id, a.optString("name"), url, sha, a);
-        } catch (Exception e) { if ("cancelled".equals(e.getMessage())) toast("Cancelled. Nothing was changed."); else toast(a.optString("name") + " failed: " + Sources.reason(e)); }
-        finally { prog.remove(id); cancelled.remove(id); tick(true); }
-      }
-    });
+    Installer.install(a);
   }
-  /** GitHub releases without the API (see Sources.webTag): the newest tag first, then older ones, never a pre-release past the first. */
-  String[] releaseWeb(JSONObject a, String repo) throws Exception {
-    String kw = a.optString("kw").toLowerCase();
-    boolean strict = (a.optBoolean("mod") || a.optString("id").contains("#")) && !kw.isEmpty() && !kw.equals("apk");
-    List<String> tags = new ArrayList<>();
-    if (!strict) try { tags.add(Sources.webTag(repo)); } catch (IOException e) { /* the feed below still works */ }
-    for (String t : Sources.webTags(repo)) if (!tags.contains(t) && (tags.isEmpty() || !Uri.decode(t).matches("(?i).*(alpha|beta|rc\\d*|pre|nightly|dev|snapshot).*"))) tags.add(t);
-    for (String t : tags) {
-      JSONArray as = Sources.webAssets(repo, t); if (as.length() == 0) continue;
-      String[] r = pick(new JSONObject().put("assets", as), false, kw, strict); if (r != null) return r;
-    }
-    return null;
+  /** Android's install window, once Yunoball is in front to open it. */
+  void showConfirm() {
+    Intent c = Installer.confirm; if (c == null) return;
+    Installer.confirm = null; Installer.lastActive = System.currentTimeMillis();
+    try { startActivity(c); } catch (Exception e) { toast("Could not open the installer."); }
   }
-  String[] release(JSONObject a) throws Exception {
-    Uri u = Uri.parse(a.optString("id")); String path = u.getPath().substring(1);
-    if ("github.com".equals(u.getHost())) try { String[] r = releaseWeb(a, path); if (r != null) return r; } catch (Exception e) { /* try the API below */ }
-    boolean gitlab = "gitlab.com".equals(u.getHost());
-    String base = (gitlab ? "https://gitlab.com/api/v4/projects/" + Uri.encode(path) : ("codeberg.org".equals(u.getHost()) ? "https://codeberg.org/api/v1/repos/" : "https://api.github.com/repos/") + path) + "/releases";
-    String kw = a.optString("kw").toLowerCase();
-    // A repository that builds many apps must give the APK with this app's keyword, never just any APK.
-    boolean strict = (a.optBoolean("mod") || a.optString("id").contains("#")) && !kw.isEmpty() && !kw.equals("apk");
-    if (!strict && !gitlab) try { String[] r = pick(new JSONObject(fetch(base + "/latest")), false, kw, false); if (r != null) return r; }
-    catch (IOException e) { if (!String.valueOf(e.getMessage()).contains("404")) throw e; }
-    // Otherwise walk back through older releases until one has a matching APK.
-    JSONArray all = new JSONArray(fetch(base + "?per_page=100&limit=50"));
-    for (int i = 0; i < all.length(); i++) {
-      JSONObject x = all.getJSONObject(i); if (x.optBoolean("draft") || x.optBoolean("prerelease") || x.optBoolean("upcoming_release")) continue;
-      String[] r = pick(x, gitlab, kw, strict); if (r != null) return r;
-    }
-    throw new Exception("no matching APK in recent releases");
-  }
-  static String[] pick(JSONObject release, boolean gitlab, String kw, boolean strict) throws JSONException {
-    JSONArray files = gitlab ? release.getJSONObject("assets").getJSONArray("links") : release.getJSONArray("assets");
-    String best = null, sha = ""; int score = -1; boolean hit = strict;
-    for (int i = 0; i < files.length(); i++) hit |= !kw.isEmpty() && files.getJSONObject(i).getString("name").toLowerCase().contains(kw);
-    for (int i = 0; i < files.length(); i++) {
-      JSONObject x = files.getJSONObject(i); String nm = x.getString("name").toLowerCase(), link = gitlab ? x.optString("direct_asset_url", x.optString("url")) : x.optString("browser_download_url");
-      if (!nm.endsWith(".apk") && !link.toLowerCase().endsWith(".apk") || hit && !nm.contains(kw)) continue;
-      int p = abiScore(nm, Build.SUPPORTED_ABIS);
-      if (p > score) { score = p; best = link; sha = x.isNull("digest") ? "" : x.optString("digest").replace("sha256:", ""); }
-    }
-    return best == null ? null : new String[]{best, sha};
-  }
-  /** Higher is better for this device; -1 means the file was built for a different processor. */
-  static int abiScore(String name, String[] device) {
-    String[][] marks = {{"arm64-v8a", "arm64[-_]?(v8a)?|aarch64|armv8"}, {"armeabi-v7a", "armeabi|armv7|v7a|arm32"}, {"x86_64", "x86[-_]64|x64"}, {"x86", "x86(?![-_]64)"}};
-    boolean named = false; int best = -1;
-    for (String[] mk : marks) {
-      if (!java.util.regex.Pattern.compile(mk[1]).matcher(name).find()) continue;
-      named = true;
-      for (int i = 0; i < device.length; i++) if (device[i].equals(mk[0])) best = Math.max(best, 10 - i);
-    }
-    return named ? best : name.contains("universal") ? 3 : 2;
+  void showConflict() {
+    final String pkg = Installer.conflict; if (pkg == null || conflictPop != null && conflictPop.isShowing()) return;
+    Installer.conflict = null;
+    conflictPop = new Pop(this, R.drawable.ic_info, "Can't replace the installed copy", "Android says the installed app was signed by someone else, or is newer than this download. To switch to this one, uninstall the current copy first. Its data will be removed.");
+    if (!pkg.isEmpty()) conflictPop.button("Uninstall it", new Runnable() { public void run() { try { startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg))); } catch (Exception e) { toast("Can't uninstall from here."); } } });
+    conflictPop.button("Keep it", null).open();
   }
   File apk(String id) { String p = prefs.getString("dl_" + id, ""); File f = new File(p); return p.isEmpty() || !f.exists() ? null : f; }
-  void pipeline(String id, String name, String url, String sha, JSONObject app) throws Exception {
-    File f = new File(getCacheDir(), Math.abs(url.hashCode()) + ".apk");
-    File part = new File(f.getPath() + ".part"); boolean bad = true;
-    try {
-      if (!url.startsWith("https://")) throw new Exception("insecure download link");
-      if (!f.exists()) {
-        download(id, name, url, part);
-        if (!sha.isEmpty()) {
-          MessageDigest md = MessageDigest.getInstance("SHA-256");
-          try (InputStream in = new FileInputStream(part)) { byte[] b = new byte[65536]; for (int n; (n = in.read(b)) > 0; ) md.update(b, 0, n); }
-          StringBuilder h = new StringBuilder(); for (byte x : md.digest()) h.append(String.format("%02x", x));
-          if (!sha.equalsIgnoreCase(h.toString())) { part.delete(); throw new Exception("checksum mismatch"); }
-        }
-        if (!part.renameTo(f)) throw new Exception("could not save");
-      }
-      PackageInfo p = getPackageManager().getPackageArchiveInfo(f.getPath(), 0); if (p == null) throw new Exception("not a valid APK");
-      String want = app == null ? getPackageName() : app.optString("pkg"); JSONObject bb = app == null ? null : build(app);
-      if (!want.isEmpty() && (app == null || bb != null && bb.optLong("code") > 0) && !want.equals(p.packageName)) throw new Exception("wrong package");
-      if (app != null && !want.equals(p.packageName) && inst.containsKey(want)) throw new Exception("wrong package");
-      String mine = app == null ? null : have.get(id);
-      if (mine != null && !mine.equals(p.packageName)) throw new Exception("this download is a different app than your installed copy (" + p.packageName + ")");
-      if (inst.containsKey(p.packageName)) {
-        PackageInfo now = getPackageManager().getPackageInfo(p.packageName, 64), next = getPackageManager().getPackageArchiveInfo(f.getPath(), 64);
-        if (next != null && next.signatures != null && now.signatures != null && !java.util.Arrays.equals(now.signatures, next.signatures))
-        {
-          // This download can never install over that copy, so stop offering it as an update.
-          if (app != null) { prefs.edit().putString("skip_" + id, app.optString("ver")).apply(); ui.post(new Runnable() { public void run() { refreshInstalled(); } }); }
-          throw new Exception("signed by someone else than your installed copy. Uninstall it first to switch");
-        }
-      }
-      bad = false; prefs.edit().putString("dl_" + id, f.getPath()).apply();
-      // Remember what this entry installs only once the file has passed every check.
-      if (app != null) {
-        SharedPreferences.Editor ed = prefs.edit().putString("tag_" + id, app.optString("ver") + "\n" + p.versionName).putString(id, p.packageName);
-        String signer = Updates.signer(getPackageManager().getPackageArchiveInfo(f.getPath(), 64)); if (!signer.isEmpty()) ed.putString("sig_" + id, signer);
-        ed.apply();
-      }
-      installing = app == null ? null : new String[]{id, p.packageName};
-      prog.put(id, 101); tick(true); installDone = false; installFile = f; confirm = null;
-      int sid = install(f); awaitInstall(id, sid);
-    } finally { if (bad) f.delete(); if (cancelled.contains(id)) part.delete(); ((android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel(2); }
-  }
-  /** Continues a partial file where it stopped, with three tries. */
-  void download(String id, String name, String url, File part) throws Exception {
-    for (int attempt = 1; ; attempt++) try {
-      long have = part.length();
-      HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection(); c.setConnectTimeout(15000); c.setReadTimeout(30000);
-      if (have > 0) c.setRequestProperty("Range", "bytes=" + have + "-");
-      int code = c.getResponseCode();
-      if (code == 416) { part.delete(); throw new IOException("restarting"); }
-      if (code != 200 && code != 206) throw new Exception("server said " + code);
-      if (code == 200) have = 0;
-      long len = c.getContentLength(), total = len + have, got = have; int shownPct = -5;
-      if (len > 0 && getCacheDir().getUsableSpace() < total * 2) throw new Exception("not enough free space");
-      try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(part, code == 206)) {
-        byte[] b = new byte[65536]; prog.put(id, 0); tick(true);
-        for (int r; (r = in.read(b)) > 0; ) {
-          if (cancelled.contains(id)) throw new Exception("cancelled");
-          o.write(b, 0, r); got += r; if (len <= 0) continue;
-          int pct = (int) (got * 100 / total); prog.put(id, pct); tick(false);
-          if (pct >= shownPct + 5) { shownPct = pct; Updates.note(this, 2, name, "Downloading", pct); }
-        }
-      }
-      if (len > 0 && got < total) throw new IOException("connection dropped");
-      return;
-    } catch (IOException e) { if (attempt == 3) throw e; Thread.sleep(2000); }
-  }
-  int install(File f) throws IOException {
-    PackageInstaller pi = getPackageManager().getPackageInstaller();
-    for (PackageInstaller.SessionInfo old : pi.getMySessions()) try { pi.abandonSession(old.getSessionId()); } catch (Exception e) { } // an old, forgotten install must never pop up again
-    PackageInstaller.SessionParams sp = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-    int id = pi.createSession(sp);
-    session = id; lastActive = System.currentTimeMillis();
-    try (PackageInstaller.Session s = pi.openSession(id)) {
-      try (OutputStream o = s.openWrite("apk", 0, f.length()); InputStream in = new FileInputStream(f)) { byte[] b = new byte[65536]; for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n); s.fsync(o); }
-      s.commit(PendingIntent.getActivity(this, id, new Intent(Main.this, Main.class), Build.VERSION.SDK_INT >= 31 ? 0x02000000 : 0).getIntentSender());
-    }
-    return id;
-  }
-  /**
-   * Waits for Android to finish this install, and never for ever: a cancel tap ends it at once, a window that never shows
-   * (or was dismissed) ends it after 20 seconds with you in the app, and ten minutes is the most it will wait.
-   */
-  void awaitInstall(String id, int sid) throws Exception {
-    PackageInstaller pi = getPackageManager().getPackageInstaller();
-    long start = System.currentTimeMillis(); boolean told = false;
-    while (!installDone) {
-      long now = System.currentTimeMillis();
-      if (cancelled.contains(id)) { try { pi.abandonSession(sid); } catch (Exception e) { } throw new Exception("cancelled"); }
-      PackageInstaller.SessionInfo si = null; try { si = pi.getSessionInfo(sid); } catch (Exception e) { }
-      if (si == null) { ui.post(new Runnable() { public void run() { refreshInstalled(); } }); return; } // Android has closed the session: done, or dismissed
-      if (confirm != null && !resumed && !told) { told = true; Updates.note(this, 3, "Finish installing", "Tap to continue", -1); }
-      Main m = current;
-      if (m != null && m.resumed && confirm == null && !si.isActive() && now - lastActive > 20000) {
-        try { pi.abandonSession(sid); } catch (Exception e) { }
-        throw new Exception("Android did not show its install window. Tap Get to try again");
-      }
-      if (now - start > 600000) { try { pi.abandonSession(sid); } catch (Exception e) { } throw new Exception("Android took too long to answer. Tap Get to try again"); }
-      Thread.sleep(500);
-    }
-  }
-  void dropInstaller(String id) { File f = installFile; if (f != null) f.delete(); if (id != null) prefs.edit().remove("dl_" + id).apply(); }
   @Override protected void onNewIntent(Intent i) {
     int want = i.getIntExtra("tab", -1);
     if (want >= 0 && want < 4) { if (sel != null) closeDetail(); showTab(want, true); i.removeExtra("tab"); }
-    int st = i.getIntExtra(PackageInstaller.EXTRA_STATUS, -99), sid = i.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1);
-    if (st == -99) return;
-    if (sid != session) { // an install we are no longer waiting for: never show its window again
-      if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) try { getPackageManager().getPackageInstaller().abandonSession(sid); } catch (Exception e) { }
-      return;
-    }
-    if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-      Intent go = (Intent) i.getParcelableExtra(Intent.EXTRA_INTENT); if (go == null) return;
-      lastActive = System.currentTimeMillis();
-      try { startActivity(go); } catch (Exception e) { confirm = go; } // shown the next time Yunoball is in front (a notification points there)
-      return;
-    }
-    confirm = null; ((android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel(3);
-    String msg = String.valueOf(i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)); final String[] in = installing;
-    String id = in == null ? null : in[0];
-    if (st == PackageInstaller.STATUS_SUCCESS) {
-      if (in != null && !in[0].equals("self")) try { prefs.edit().putString("sig_" + in[0], Updates.signer(getPackageManager().getPackageInfo(in[1], 64))).apply(); } catch (Exception e) { }
-      cleanApks(); say("Installed. It's yours now."); refreshInstalled();
-    }
-    else if (st == PackageInstaller.STATUS_FAILURE_ABORTED) say("Cancelled. The download is kept, so you can try again.");
-    else if (st == PackageInstaller.STATUS_FAILURE_BLOCKED) say("Your phone blocked this install (" + msg + "). Check Play Protect or your security settings, then try again.");
-    else if (st == PackageInstaller.STATUS_FAILURE_STORAGE) say("Not enough storage. Free some space and tap Get again; the download is kept.");
-    else if (st == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE) { dropInstaller(id); say("This build does not work on your phone (" + msg + "). It was deleted."); }
-    else if (st == PackageInstaller.STATUS_FAILURE_INVALID) { dropInstaller(id); say("The file was damaged, so it was deleted. Tap Get to download it again."); }
-    else if (st == PackageInstaller.STATUS_FAILURE_CONFLICT) {
-      dropInstaller(id);
-      AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Can't replace the installed copy")
-          .setMessage("Android says the installed app was signed by someone else, or is newer than this download. To switch to this one, uninstall the current copy first. Its data will be removed.")
-          .setNegativeButton("Keep it", null);
-      if (in != null && !in[0].equals("self")) b.setPositiveButton("Uninstall it", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { try { startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + in[1]))); } catch (Exception e) { toast("Can't uninstall from here."); } } });
-      b.show();
-    }
-    else say("Install failed: " + msg);
-    installDone = true;
+    wantUpdateAll(i); sharedLink(i);
   }
-  void say(String s) { Snack.show(this, s); }
+  /** A link shared to Yunoball from a browser or GitHub opens "Add an app" with the link already in. */
+  void sharedLink(final Intent i) {
+    if (!Intent.ACTION_SEND.equals(i.getAction())) return;
+    final String link = AddApp.parseLink(i.getStringExtra(Intent.EXTRA_TEXT));
+    i.setAction(Intent.ACTION_MAIN); i.removeExtra(Intent.EXTRA_TEXT); // a recreated screen must not open it again
+    if (link == null) { toast("That isn\u2019t a GitHub, GitLab or Codeberg project link."); return; }
+    rootF.post(new Runnable() { public void run() { if (sel != null) closeDetail(); Adder.open(Main.this, link); } });
+  }
+  /** The "Update all" button on the updates notification. It asks first, as everywhere. */
+  boolean updateAllWanted;
+  void wantUpdateAll(Intent i) {
+    if (i.getIntExtra("updateAll", 0) != 1) return;
+    i.removeExtra("updateAll"); showTab(1, false); updateAllWanted = true;
+    if (dataReady) refreshInstalled();
+  }
+  void tick(boolean force) {
+    long t = System.currentTimeMillis(); if (!force && t - lastTick < 200) return; lastTick = t;
+    ui.post(new Runnable() { public void run() { Main m = current; if (m == null) return; for (Action b : new ArrayList<>(m.actions)) b.refresh(); m.refreshDetail(); } });
+  }
   /** Installers kept after a cancelled or failed install, and half-finished downloads. */
-  long downloadsSize() { long n = 0; File[] g = getCacheDir().listFiles(); if (g != null) for (File x : g) if (x.getName().endsWith(".apk") || x.getName().endsWith(".part")) n += x.length(); return n; }
+  long downloadsSize() { long n = 0; File[] g = getCacheDir().listFiles(); if (g != null) for (File x : g) if (leftover(x.getName())) n += x.length(); return n; }
+  static boolean leftover(String n) { return n.endsWith(".apk") || n.endsWith(".part") || n.endsWith(".tag"); }
   long deleteDownloads() {
     long n = 0; File[] g = getCacheDir().listFiles();
-    if (g != null) for (File x : g) if (x.getName().endsWith(".apk") || x.getName().endsWith(".part")) { n += x.length(); x.delete(); }
+    if (g != null) for (File x : g) if (leftover(x.getName())) { n += x.length(); x.delete(); }
     SharedPreferences.Editor ed = prefs.edit(); for (String k : new ArrayList<>(prefs.getAll().keySet())) if (k.startsWith("dl_")) ed.remove(k); ed.apply();
     return n;
   }
   /** Leftovers don't pile up: kept installers go after three days, half downloads after one. */
   void purgeOld() {
     long now = System.currentTimeMillis(); File[] g = getCacheDir().listFiles(); if (g == null) return;
-    for (File x : g) { String n = x.getName(); if (n.endsWith(".apk") && now - x.lastModified() > 3 * 86400000L || n.endsWith(".part") && now - x.lastModified() > 86400000L) x.delete(); }
+    for (File x : g) { String n = x.getName(); if (n.endsWith(".apk") && now - x.lastModified() > 3 * 86400000L || (n.endsWith(".part") || n.endsWith(".tag")) && now - x.lastModified() > 86400000L) x.delete(); }
   }
-  /** Removes saved installers once that version is on the phone. */
-  void cleanApks() {
-    for (String k : new ArrayList<>(prefs.getAll().keySet())) if (k.startsWith("dl_")) {
-      String path = prefs.getString(k, ""); PackageInfo a = getPackageManager().getPackageArchiveInfo(path, 0);
-      try { if (a != null && getPackageManager().getPackageInfo(a.packageName, 0).versionCode < a.versionCode) continue; } catch (Exception e) { continue; }
-      new File(path).delete(); prefs.edit().remove(k).apply();
-    }
-  }
+  // ---------- Yunoball's own updates ----------
   void selfUpdate(final boolean manual) {
-    if (!manual && (!prefs.getBoolean("autocheck", true) || System.currentTimeMillis() - prefs.getLong("selfchk", 0) < 1800000L)) return; // at most every 30 minutes
-    if (prog.containsKey("self")) return;
+    if (!manual && (!prefs.getBoolean("autocheck", true) || Installer.busy() || System.currentTimeMillis() - prefs.getLong("selfchk", 0) < 1800000L)) return; // at most every 30 minutes
+    if (Installer.prog.containsKey("self")) return;
     prefs.edit().putLong("selfchk", System.currentTimeMillis()).apply();
     bg.execute(new Runnable() {
       public void run() {
         try {
-          JSONObject r = null; JSONArray as = null;
-          try { String tag = Sources.webTag(REPO); r = new JSONObject().put("tag_name", Uri.decode(tag)); as = Sources.webAssets(REPO, tag); } // no rate limit
-          catch (Exception e) { r = new JSONObject(fetch("https://api.github.com/repos/" + REPO + "/releases/latest")); as = r.getJSONArray("assets"); }
-          if (!newer(r.getString("tag_name"), getPackageManager().getPackageInfo(getPackageName(), 0).versionName)) { if (manual) toast("Yunoball is up to date."); return; }
+          String tag, body = ""; JSONArray as;
+          try { String raw = Sources.webTag(REPO); tag = Uri.decode(raw); as = Sources.webAssets(REPO, raw); } // no rate limit
+          catch (Exception e) { JSONObject r = new JSONObject(fetch("https://api.github.com/repos/" + REPO + "/releases/latest")); tag = r.getString("tag_name"); as = r.getJSONArray("assets"); body = r.optString("body"); }
+          if (!newer(tag, buildInfo())) { if (manual) toast("Yunoball is up to date."); return; }
           JSONObject apk = null;
           for (int i = 0; as != null && i < as.length(); i++) if (as.getJSONObject(i).getString("name").endsWith(".apk")) { apk = as.getJSONObject(i); break; }
-          if (apk == null) return; final JSONObject a = apk; final String tag = r.optString("tag_name");
+          if (apk == null) return;
           if (!manual && tag.equals(prefs.getString("self_no", "")) && System.currentTimeMillis() - prefs.getLong("self_no_t", 0) < 86400000L) return; // "Not now" lasts a day
-          ui.post(new Runnable() { public void run() { askSelfUpdate(tag, a); } });
+          if (body.isEmpty()) try { body = Sources.entry(fetch("https://github.com/" + REPO + "/releases.atom"), tag)[1]; } catch (Exception e) { /* notes are a bonus */ }
+          final String t = tag, notes = body.replaceAll("(?im)^.*Full Changelog.*$", "").trim(), url = apk.optString("browser_download_url"), sha = apk.optString("digest").replace("sha256:", "");
+          ui.post(new Runnable() { public void run() { askSelfUpdate(t, url, sha, notes); } });
         } catch (Exception e) { if (manual) toast("Could not check."); }
       }
     });
   }
 
-  AlertDialog selfAsk;
-  /** Yunoball never updates itself without a yes. */
-  void askSelfUpdate(final String tag, final JSONObject a) {
-    if (!resumed || isFinishing() || prog.containsKey("self") || selfAsk != null && selfAsk.isShowing()) return;
-    selfAsk = new AlertDialog.Builder(this, dark ? R.style.DlgDark : R.style.DlgLight).setTitle("Update Yunoball?")
-        .setMessage("Version " + tag.replaceFirst("^[vV]", "") + " is available. Nothing is downloaded unless you choose Update.")
-        .setPositiveButton("Update", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
-          if (!canInstall()) { permissionDialog("self", "updates to Yunoball itself"); return; }
-          startSelfUpdate(a); } })
-        .setNegativeButton("Not now", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
-          prefs.edit().putString("self_no", tag).putLong("self_no_t", System.currentTimeMillis()).apply(); } })
-        .show();
+  Pop selfAsk;
+  /** Yunoball never updates itself without a yes. The card shows what the new version brings. */
+  void askSelfUpdate(final String tag, final String url, final String sha, String notes) {
+    if (!resumed || isFinishing() || Installer.prog.containsKey("self") || selfAsk != null && selfAsk.isShowing()) return;
+    final String ver = tag.replaceFirst("^[vV]", "");
+    selfAsk = new Pop(this, 0, "Yunoball " + ver + " is ready", "You have " + buildInfo() + ". Nothing downloads unless you choose Update.");
+    selfAsk.body.addView(tx("What’s new", 15, 3), lp(-1, -2, 0, 18, 0, 8));
+    selfAsk.body.addView(Md.view(this, notes.isEmpty() ? "This release has no written notes." : notes, 14), lp(-1, -2, 0, 0, 0, 0));
+    selfAsk.button("Update", new Runnable() { public void run() {
+      if (!canInstall()) { permissionDialog("self", "updates to Yunoball itself"); return; }
+      startSelfUpdate(url, sha, ver); } })
+        .button("Not now", new Runnable() { public void run() { prefs.edit().putString("self_no", tag).putLong("self_no_t", System.currentTimeMillis()).apply(); } })
+        .open();
   }
-  /** Downloads and installs the update, with a progress window that has a Cancel button. */
-  void startSelfUpdate(final JSONObject a) {
-    if (prog.containsKey("self")) return;
-    cancelled.remove("self"); prog.put("self", -1);
-    final AlertDialog box = new AlertDialog.Builder(this, dark ? R.style.DlgDark : R.style.DlgLight).setTitle("Updating Yunoball")
-        .setMessage("Waiting to download\u2026").setCancelable(false)
-        .setNegativeButton("Cancel", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { cancelled.add("self"); toast("Cancelling\u2026"); } })
-        .show();
+  /** Downloads and installs the update, with a progress card. It can be hidden; the download carries on. */
+  void startSelfUpdate(String url, String sha, String ver) {
+    if (Installer.prog.containsKey("self")) return;
+    Installer.self(url, sha, ver);
+    final Pop box = new Pop(this, R.drawable.ic_download, "Updating Yunoball", "Waiting to download…");
+    final FrameLayout bar = new FrameLayout(this); bar.setBackground(rr(schh, 100));
+    final View fill = new View(this); fill.setBackground(rr(pri, 100)); fill.setPivotX(0); fill.setScaleX(0); bar.addView(fill, -1, -1);
+    box.body.addView(bar, lp(-1, dp(8), 0, 20, 0, 0));
+    box.button("Hide", null).button("Cancel", new Runnable() { public void run() { Installer.cancel("self"); } }).open();
     ui.post(new Runnable() { public void run() {
       if (!box.isShowing()) return;
-      Integer p = prog.get("self");
+      Integer p = Installer.prog.get("self"); long[] sz = Installer.size.get("self");
       if (p == null || isFinishing()) { box.dismiss(); return; }
-      box.setMessage(p < 0 ? "Waiting to download\u2026" : p > 100 ? "Installing\u2026" : "Downloading  " + p + "%");
+      box.text("Updating Yunoball", p < 0 ? "Waiting to download…" : p > 100 ? "Installing…" : p + "%" + (sz == null ? "" : "  ·  " + Notes.mb(sz[0]) + " of " + Notes.mb(sz[1])));
+      fill.setScaleX(Math.max(0, Math.min(100, p)) / 100f);
       ui.postDelayed(this, 300);
     } });
-    dlx.execute(new Runnable() { public void run() {
-      try {
-        if (cancelled.contains("self")) throw new Exception("cancelled");
-        pipeline("self", "Yunoball", a.optString("browser_download_url"), a.optString("digest").replace("sha256:", ""), null);
-      } catch (Exception e) { if ("cancelled".equals(e.getMessage())) toast("Update cancelled."); else toast("Yunoball update failed: " + e.getMessage()); }
-      finally { prog.remove("self"); cancelled.remove("self"); }
-    } });
+  }
+  /** The first start after an update: say what changed, from the notes that ship inside the app. */
+  void justUpdated() {
+    String now = buildInfo(), seen = prefs.getString("seen_ver", "");
+    if (now.equals(seen)) return;
+    prefs.edit().putString("seen_ver", now).apply();
+    if (seen.isEmpty() && !prefs.getBoolean("onboarded", false)) return; // a new install, not an update
+    try {
+      String notes = Markdown.section(Own.text(getAssets().open("CHANGELOG.md")), now);
+      if (notes.isEmpty() || notes.hashCode() == prefs.getInt("seen_notes", 0)) return; // the same notes are shown once
+      prefs.edit().putInt("seen_notes", notes.hashCode()).apply();
+      Pop p = new Pop(this, 0, "Yunoball is updated", "What’s new in version " + now);
+      p.body.addView(Md.view(this, notes, 14), lp(-1, -2, 0, 16, 0, 0));
+      p.button("Got it", null).open();
+    } catch (IOException e) { /* a build without the notes */ }
   }
 
   // ---------- helpers ----------

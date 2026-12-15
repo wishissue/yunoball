@@ -25,6 +25,8 @@ def from_repo(url):
     if not builds: raise ValueError('no APK in latest release')
     builds.sort(key=lambda b:'universal' not in b['url'].lower())
     x=dict(q.split('=',1) for q in p[2:] if '=' in q)
+    if 'shots' in x: x['shots']=[u for u in x['shots'].split(',') if u.startswith('https://')]
+    if 'icon' in x or 'shots' in x: x['fixed']=True   # pictures chosen by hand win over Orion's
     return {'updated':(r.get('published_at') or r.get('released_at') or '')[:10],'notes':(r.get('body') or '')[:1500],'id':link,'pkg':'','name':path.split('/')[-1],'sum':'From '+u.netloc+'/'+path,'cat':cat,'tv':tv,'icon':'','ver':r['tag_name'].lstrip('v'),'builds':builds,**x}
 
 def from_fdroid(base):
@@ -69,7 +71,7 @@ for a in apps:
     o=info.get(a['id'].lower())
     if o:
         for k in ('pkg','name','by','sum','icon','shots','size'):
-            if o.get(k): a[k]=o[k]
+            if o.get(k) and not (a.get('fixed') and k in ('icon','shots')): a[k]=o[k]
 pk={a['pkg'] for a in apps if a['pkg']}; ids={a['id'].lower() for a in apps}
 own=len(apps)
 for a in seed:

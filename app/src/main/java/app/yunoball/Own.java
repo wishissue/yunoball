@@ -30,12 +30,16 @@ final class Own {
       for (int i = 2; i < p.length; i++) {
         int eq = p[i].indexOf('=');
         if (p[i].equals("tv")) a.put("tv", true);
+        else if (eq > 0 && p[i].startsWith("shots=")) { JSONArray s = new JSONArray(); for (String u : p[i].substring(6).split(",")) if (Media.usableLink(u)) s.put(Media.normalize(u)); a.put("shots", s).put("fixed", true); }
+        else if (eq > 0 && p[i].startsWith("icon=") && Media.usableLink(p[i].substring(5))) { a.put("icon", Media.normalize(p[i].substring(5))).put("fixed", true); a.remove("iconx"); }
         else if (eq > 0) a.put(p[i].substring(0, eq), p[i].substring(eq + 1));
       }
       out.put(a);
     }
     return out;
   }
+  /** Shared by every refresh and never shut down; idle threads end by themselves. */
+  static final java.util.concurrent.ExecutorService VERSIONS = Main.pool(4, new java.util.concurrent.LinkedBlockingQueue<Runnable>());
   static File file(Context c) { return new File(c.getFilesDir(), "own.json"); }
   static String text(InputStream in) throws IOException { ByteArrayOutputStream o = new ByteArrayOutputStream(); Main.copy(in, o); return o.toString("UTF-8"); }
 
@@ -51,18 +55,28 @@ final class Own {
     JSONArray before = new JSONArray(read(c));
     for (int i = 0; i < before.length(); i++) old.put(before.getJSONObject(i).optString("id"), before.getJSONObject(i));
     JSONArray now = parse(list);
+    final java.util.List<java.util.concurrent.Future<?>> jobs = new ArrayList<>();
     for (int i = 0; i < now.length(); i++) {
-      JSONObject a = now.getJSONObject(i), o = old.get(a.optString("id"));
-      if (o != null) for (String k : new String[]{"ver", "updated", "notes", "checked"}) if (o.has(k)) a.put(k, o.get(k));
-      if (System.currentTimeMillis() - a.optLong("checked") < 6 * 3600000L) continue;
-      try {
-        JSONObject r = Sources.latest(a.optString("id"));
-        a.put("ver", r.optString("tag_name").replaceFirst("^[vV]", "")).put("updated", Sources.day(r.optString("published_at", r.optString("released_at"))))
-            .put("notes", r.optString("body", r.optString("description"))).put("checked", System.currentTimeMillis());
-      } catch (Exception e) { /* keep what we knew */ }
+      final JSONObject a = now.getJSONObject(i); JSONObject o = old.get(a.optString("id"));
+      if (o != null) for (String k : new String[]{"ver", "updated", "notes", "checked", "shots", "icon_v", "media_at"}) if (o.has(k) && !(a.optBoolean("fixed") && (k.equals("shots") || k.equals("icon_v") || k.equals("media_at")))) a.put(k, o.get(k));
+      if (o != null && !o.optString("sum").startsWith("From ") && a.optString("sum").startsWith("From ")) a.put("sum", o.optString("sum"));
+      if (a.optString("icon_v").length() > 0 && !a.optBoolean("fixed")) a.put("icon", a.optString("icon_v"));
+      jobs.add(VERSIONS.submit(new Runnable() { public void run() {
+        Media.refresh(new MediaWeb(), a, System.currentTimeMillis()); // checks pictures and finds new ones, at most every three days
+        if (System.currentTimeMillis() - a.optLong("checked") < 6 * 3600000L) return;
+        try {
+          JSONObject r = Sources.latest(a.optString("id"));
+          a.put("ver", r.optString("tag_name").replaceFirst("^[vV]", "")).put("updated", Sources.day(r.optString("published_at", r.optString("released_at"))))
+              .put("notes", r.optString("body", r.optString("description"))).put("checked", System.currentTimeMillis());
+        } catch (Exception e) { /* keep what we knew */ }
+      } }));
     }
+    for (java.util.concurrent.Future<?> j : jobs) try { j.get(2, java.util.concurrent.TimeUnit.MINUTES); } catch (Exception e) { /* keep what we knew */ }
+    String next = now.toString();
+    // Unchanged: leave the file alone, so the merged list doesn't have to be read again.
+    if (file(c).exists() && next.equals(text(new FileInputStream(file(c))))) return;
     File part = new File(file(c).getPath() + ".part");
-    try (Writer w = new OutputStreamWriter(new FileOutputStream(part), "UTF-8")) { w.write(now.toString()); }
+    try (Writer w = new OutputStreamWriter(new FileOutputStream(part), "UTF-8")) { w.write(next); }
     if (!part.renameTo(file(c))) throw new IOException("could not save");
   }
   /** Adds our entries that the main catalog doesn't already list. */

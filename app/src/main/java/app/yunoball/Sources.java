@@ -11,7 +11,8 @@ import org.json.*;
 
 /** App sources. To ship another one, add a line to BUILT_IN. */
 final class Sources {
-  static volatile int found;
+  static final java.util.concurrent.atomic.AtomicInteger found = new java.util.concurrent.atomic.AtomicInteger();
+  private static final java.util.Map<String, Object> locks = new java.util.concurrent.ConcurrentHashMap<>();
   static final String[][] BUILT_IN = {
     {Main.CATALOG, "Orion Store", ""},
     {"https://f-droid.org/repo", "F-Droid", ""},
@@ -58,17 +59,28 @@ final class Sources {
     Uri u = Uri.parse(url); String path = u.getPath().substring(1);
     if ("github.com".equals(u.getHost())) try {
       JSONObject r = new JSONObject().put("tag_name", Uri.decode(webTag(path))).put("published_at", "").put("body", "");
-      try { // date and notes of the newest entry: nice to have, never required
-        String feed = get("https://github.com/" + path + "/releases.atom");
-        java.util.regex.Matcher d = java.util.regex.Pattern.compile("<entry>.*?<updated>([^<]+)</updated>", java.util.regex.Pattern.DOTALL).matcher(feed);
-        if (d.find()) r.put("published_at", d.group(1));
-        java.util.regex.Matcher n = java.util.regex.Pattern.compile("<entry>.*?<content type=\"html\">(.*?)</content>", java.util.regex.Pattern.DOTALL).matcher(feed);
-        if (n.find()) r.put("body", n.group(1).replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&").replaceAll("<[^>]*>", "").trim());
+      try { // date and notes of this release: nice to have, never required
+        String[] e = entry(get("https://github.com/" + path + "/releases.atom"), r.optString("tag_name"));
+        r.put("published_at", e[0]).put("body", e[1]);
       } catch (Exception e) { /* tag alone is enough */ }
       return r;
     } catch (Exception e) { /* fall back to the API */ }
     if ("gitlab.com".equals(u.getHost())) return new JSONArray(get("https://gitlab.com/api/v4/projects/" + Uri.encode(path) + "/releases")).getJSONObject(0);
     return new JSONObject(get(("codeberg.org".equals(u.getHost()) ? "https://codeberg.org/api/v1/repos/" : "https://api.github.com/repos/") + path + "/releases/latest"));
+  }
+  /** {date, notes as Markdown} of one tag's entry in a GitHub release feed; the newest entry when the tag isn't there. */
+  static String[] entry(String feed, String tag) {
+    String found = null;
+    for (String e : feed.split("<entry>")) {
+      if (!e.contains("</entry>")) continue;
+      java.util.regex.Matcher l = java.util.regex.Pattern.compile("/releases/tag/([^\"]+)\"").matcher(e);
+      if (l.find() && Markdown.unescape(java.net.URLDecoder.decode(l.group(1).replace("+", "%2B"))).equals(tag)) { found = e; break; }
+      if (found == null) found = e;
+    }
+    if (found == null) return new String[]{"", ""};
+    java.util.regex.Matcher d = java.util.regex.Pattern.compile("<updated>([^<]+)</updated>").matcher(found);
+    java.util.regex.Matcher n = java.util.regex.Pattern.compile("<content type=\"html\">(.*?)</content>", java.util.regex.Pattern.DOTALL).matcher(found);
+    return new String[]{d.find() ? d.group(1) : "", n.find() ? Markdown.fromHtml(Markdown.unescape(n.group(1))) : ""};
   }
   static String day(String s) { return s.length() < 10 ? "" : s.substring(0, 10); }
   static String day(long ms) { return ms <= 0 ? "" : new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(new java.util.Date(ms)); }
@@ -84,14 +96,27 @@ final class Sources {
   }
 
   /** Downloads a source into the cache file, skipping it when the server says nothing changed. */
-  static synchronized void refresh(String url, File cache, SharedPreferences prefs) throws Exception {
+  static void refresh(String url, File cache, SharedPreferences prefs) throws Exception {
+    Object lock; // different sources load side by side; one source never twice at once
+    synchronized (locks) { lock = locks.get(url); if (lock == null) locks.put(url, lock = new Object()); }
+    synchronized (lock) { fetch(url, cache, prefs); }
+  }
+  private static void fetch(String url, File cache, SharedPreferences prefs) throws Exception {
     if (url.equals(Main.CATALOG)) { orion(cache, prefs); return; }
     if (isLink(url)) {
       if (cache.exists() && System.currentTimeMillis() - cache.lastModified() < 3600000) return;
       JSONObject x = latest(url); Uri u = Uri.parse(url);
       JSONObject a = new JSONObject().put("id", url).put("pkg", "").put("name", u.getPathSegments().get(1)).put("sum", "From " + u.getHost() + u.getPath())
-          .put("by", u.getPathSegments().get(0)).put("cat", "Other").put("icon", "github.com".equals(u.getHost()) ? "https://github.com/" + u.getPathSegments().get(0) + ".png?size=128" : "")
+          .put("by", u.getPathSegments().get(0)).put("cat", prefs.getString("lcat_" + url, "Other")).put("icon", "github.com".equals(u.getHost()) ? "https://github.com/" + u.getPathSegments().get(0) + ".png?size=128" : "")
           .put("ver", x.optString("tag_name").replaceFirst("^[vV]", "")).put("updated", day(x.optString("published_at", x.optString("released_at")))).put("notes", x.optString("body", x.optString("description"))).put("builds", new JSONArray());
+      try { // what was found and verified last time is kept, and checked again when it is old
+        if (cache.exists()) { JSONObject p = new JSONArray(Own.text(new FileInputStream(cache))).optJSONObject(0);
+          if (p != null) for (String k : new String[]{"shots", "icon_v", "media_at", "sum"}) if (p.has(k) && !(k.equals("sum") && p.optString(k).startsWith("From "))) a.put(k, p.get(k)); }
+        if (a.has("icon_v") && !a.optString("icon_v").isEmpty()) a.put("icon", a.optString("icon_v"));
+        String mine = prefs.getString("lmed_" + url, ""); // pictures the person chose when adding it
+        if (!mine.isEmpty()) { JSONObject c = new JSONObject(mine); if (!c.optString("icon").isEmpty()) a.put("icon", c.optString("icon")); if (c.optJSONArray("shots") != null && c.optJSONArray("shots").length() > 0) a.put("shots", c.optJSONArray("shots")); a.put("fixed", true); }
+        Media.refresh(new MediaWeb(), a, System.currentTimeMillis());
+      } catch (Exception e) { /* pictures are a bonus */ }
       try (Writer w = new OutputStreamWriter(new FileOutputStream(cache), "UTF-8")) { w.write(new JSONArray().put(a).toString()); }
       return;
     }
@@ -173,7 +198,7 @@ final class Sources {
 
   /** Reads index-v2 one package at a time, so a large index never sits in memory whole. */
   static void fdroid(JsonReader r, Writer w, String base) throws Exception {
-    int n = 0; found = 0; w.write('[');
+    int n = 0; w.write('[');
     r.beginObject();
     while (r.hasNext()) {
       if (!r.nextName().equals("packages")) { r.skipValue(); continue; }
@@ -181,7 +206,7 @@ final class Sources {
       while (r.hasNext()) {
         String pkg = r.nextName(); Object raw = value(r); JSONObject a = null;
         try { a = app(pkg, (JSONObject) raw, base); } catch (Exception e) { /* one bad entry must not lose the source */ }
-        if (a != null) { if (n++ > 0) w.write(','); w.write(a.toString()); found = n; }
+        if (a != null) { if (n++ > 0) w.write(','); w.write(a.toString()); found.incrementAndGet(); }
       }
       r.endObject();
     }

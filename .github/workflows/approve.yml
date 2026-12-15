@@ -11,8 +11,11 @@ jobs:
         run: |
           python3 - <<'P'
           import os,re
-          m=re.search(r'^https://(github\.com|gitlab\.com|codeberg\.org)/[\w.\-/]+( *\| *[\w &]+)?( *\| *tv)? *\r?$',os.environ['BODY'],re.M)
+          m=re.search(r'^https://(github\.com|gitlab\.com|codeberg\.org)/[\w.\-/]+( *\| *[\w &]+)?( *\| *tv)?( *\| *(icon|shots)=[^\s|]+)* *\r?$',os.environ['BODY'],re.M)
           assert m,'no valid repo line'
+          link=m[0].split('|')[0].strip().rstrip('/').lower()
+          have=[l.split('|')[0].strip().rstrip('/').lower() for l in open('catalog/sources.txt')]
+          assert link not in have,'already listed'
           open('catalog/sources.txt','a').write(m[0].strip()+'\n')
           P
           git config user.name bot; git config user.email bot@users.noreply.github.com

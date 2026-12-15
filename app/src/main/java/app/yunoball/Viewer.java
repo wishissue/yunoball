@@ -7,7 +7,7 @@ import android.view.*;
 class Viewer extends View {
   final Main m; final Pic[] pics; final Runnable close;
   int i; float s = 1, x, y, sx, sy; int axis;
-  final Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+  final Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG), t = new Paint(Paint.ANTI_ALIAS_FLAG);
   final ScaleGestureDetector pinch; final GestureDetector g;
 
   Viewer(final Main m, String[] urls, int start, Runnable close) {
@@ -67,7 +67,7 @@ class Viewer extends View {
   @Override protected void onDraw(Canvas c) {
     c.drawColor(Color.argb((int) (255 * Math.max(.3f, 1 - sy / Math.max(1, getHeight()) * 2)), 0, 0, 0));
     one(c, i - 1, sx - getWidth()); one(c, i, sx); one(c, i + 1, sx + getWidth());
-    Paint t = new Paint(Paint.ANTI_ALIAS_FLAG); t.setColor(0xCCFFFFFF); t.setTextSize(m.dp(14)); t.setTextAlign(Paint.Align.CENTER);
+    t.setColor(0xCCFFFFFF); t.setTextSize(m.dp(14)); t.setTextAlign(Paint.Align.CENTER);
     c.drawText((i + 1) + " / " + pics.length, getWidth() / 2f, getHeight() - m.bot - m.dp(20), t);
   }
 }

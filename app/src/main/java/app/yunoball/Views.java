@@ -24,10 +24,10 @@ class Pic extends View {
   static final int ICON = 0, COVER = 1;
   final Main m; final int mode; final float cornerDp; final boolean auto;
   volatile String url = ""; String name = "";
-  Runnable onBmp; Bitmap bmp; BitmapShader shader; int plate; float reveal = 1f; ValueAnimator fade;
+  Runnable onBmp, onFail; Bitmap bmp; BitmapShader shader; int plate; float reveal = 1f; ValueAnimator fade;
   final Paint fillP = new Paint(Paint.ANTI_ALIAS_FLAG), bmpP = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG),
       ringP = new Paint(Paint.ANTI_ALIAS_FLAG), txtP = new Paint(Paint.ANTI_ALIAS_FLAG);
-  final Path path = new Path(); final RectF rf = new RectF(); final Matrix mx = new Matrix();
+  final Path path = new Path(); final RectF rf = new RectF(), dst = new RectF(); final Matrix mx = new Matrix();
   int tileColor;
   static final int[] TILE_DARK = {0xFF262626, 0xFF2D2D2D, 0xFF343434, 0xFF202020};
   static final int[] TILE_LIGHT = {0xFFE8E8E8, 0xFFE1E1E1, 0xFFEEEEEE, 0xFFDBDBDB};
@@ -116,7 +116,7 @@ class Pic extends View {
       bmpP.setShader(null); bmpP.setAlpha((int) (255 * reveal));
       float k = Math.min((float) w / bmp.getWidth(), (float) h / bmp.getHeight()), bw = bmp.getWidth() * k, bh = bmp.getHeight() * k;
       c.save(); c.clipPath(path);
-      c.drawBitmap(bmp, null, new RectF((w - bw) / 2, (h - bh) / 2, (w + bw) / 2, (h + bh) / 2), bmpP);
+      dst.set((w - bw) / 2, (h - bh) / 2, (w + bw) / 2, (h + bh) / 2); c.drawBitmap(bmp, null, dst, bmpP);
       c.restore();
     }
     c.drawPath(path, ringP);
@@ -151,7 +151,7 @@ class Action extends View {
 
   void refresh() {
     if (app == null) return;
-    String id = app.optString("id"); Integer p = m.prog.get(id); int s;
+    String id = app.optString("id"); Integer p = Installer.prog.get(id); int s;
     if (p != null) { s = p < 0 ? QUEUED : p > 100 ? INSTALLING : PROG; prog = Math.max(0, p); }
     else if (m.upIds.contains(id)) s = UPDATE; else if (m.libIds.contains(id)) s = OPEN; else s = GET;
     if (s != st || s == PROG) { st = s; invalidate(); }

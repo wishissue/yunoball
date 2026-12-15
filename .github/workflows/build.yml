@@ -24,4 +24,7 @@ jobs:
           echo "$KS" | base64 -d > app/release.jks
           gradle assembleRelease -PverName=$VER -PverCode=$CODE
           cp app/build/outputs/apk/release/app-release.apk yunoball.apk
-          gh release create "v$VER" yunoball.apk --title "Yunoball $VER" --generate-notes --target "$GITHUB_SHA" --latest
+          # The release notes people see in the app: this version's section of CHANGELOG.md.
+          awk -v v="$(tr -d '[:space:]' < VERSION)" '/^## /{on = index($2 ".", v ".") == 1; next} on' CHANGELOG.md > notes.md
+          if [ -s notes.md ]; then NOTES="--notes-file notes.md"; else NOTES="--generate-notes"; fi
+          gh release create "v$VER" yunoball.apk --title "Yunoball $VER" $NOTES --target "$GITHUB_SHA" --latest
