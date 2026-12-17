@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 android {
   namespace 'app.yunoball'; compileSdk 35
   defaultConfig { applicationId 'io.github.wishissue.yunoball'; minSdk 24; targetSdk 35
-    versionCode((findProperty('verCode') ?: '2302') as int); versionName findProperty('verName') ?: '0.23.2' }
+    versionCode((findProperty('verCode') ?: '2400') as int); versionName findProperty('verName') ?: '0.24.0' }
   signingConfigs { release { storeFile file('release.jks'); storePassword System.getenv('KS_PASS'); keyAlias 'yunoball'; keyPassword System.getenv('KS_PASS') } }
   buildTypes { release { minifyEnabled true; signingConfig signingConfigs.release; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro' } }
 }

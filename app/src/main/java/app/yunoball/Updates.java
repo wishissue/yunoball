@@ -39,23 +39,31 @@ public class Updates extends JobService {
   }
   static void schedule(Context c) {
     JobScheduler s = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-    boolean any = c.getSharedPreferences("y", 0).getBoolean("bgany", false); // "Check on mobile data"
+    SharedPreferences prefs = c.getSharedPreferences("y", 0);
+    boolean charging = prefs.getBoolean("charging", false); // "Only while charging on Wi-Fi" wins over the next one
+    boolean any = prefs.getBoolean("bgany", false) && !charging; // "Check on mobile data"
     JobInfo old = s.getPendingJob(1);
     // persisted, so the check still runs after the phone restarts
     if (old == null || !old.isPersisted()) s.schedule(new JobInfo.Builder(1, new ComponentName(c, Updates.class))
-        .setPeriodic(6 * 3600000L).setPersisted(true).setRequiredNetworkType(any ? JobInfo.NETWORK_TYPE_ANY : JobInfo.NETWORK_TYPE_UNMETERED).build());
+        .setPeriodic(6 * 3600000L).setPersisted(true).setRequiresCharging(charging).setRequiredNetworkType(any ? JobInfo.NETWORK_TYPE_ANY : JobInfo.NETWORK_TYPE_UNMETERED).build());
   }
   /** Applies a changed network rule: the old job is replaced. */
   static void reschedule(Context c) {
     ((JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE)).cancel(1);
     schedule(c);
   }
+  /** The widget's job has no constraints of its own, so it applies the same rules as job 1 by hand. */
+  static boolean lightMayCheck(boolean chargingOnly, boolean mobileOk, boolean metered, boolean charging) {
+    if (chargingOnly) return charging && !metered;
+    return mobileOk || !metered;
+  }
   @Override public boolean onStartJob(final JobParameters job) {
     final SharedPreferences prefs = getSharedPreferences("y", 0);
     if (job.getJobId() == 2) { // the light job that keeps the widget fresh, and every couple of hours looks for updates too
       Widgets.refreshAll(this);
       boolean metered = ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).isActiveNetworkMetered();
-      if (!prefs.getBoolean("autocheck", true) || System.currentTimeMillis() - prefs.getLong("lastcheck", 0) < 2 * 3600000L || metered && !prefs.getBoolean("bgany", false)) return false;
+      boolean charging = ((android.os.BatteryManager) getSystemService(BATTERY_SERVICE)).isCharging();
+      if (!prefs.getBoolean("autocheck", true) || System.currentTimeMillis() - prefs.getLong("lastcheck", 0) < 2 * 3600000L || !lightMayCheck(prefs.getBoolean("charging", false), prefs.getBoolean("bgany", false), metered, charging)) return false;
     }
     Main.token = prefs.getString("ghtoken", "");
     if (!prefs.getBoolean("autocheck", true)) return false;

@@ -69,6 +69,7 @@ final class Catalog {
     o.put("_k", Main.key(o.optString("icon")));
     o.put("_p", Match.clean(o.optString("pkg")));
     o.put("_n", o.optString("name").toLowerCase(Locale.ROOT)); // sorting and searching use this many times over
+    o.put("_nv", o.optString("ver")); // the version these notes describe; Live may raise "ver" later
     String notes = o.optString("notes"); if (notes.length() > 6000) o.put("notes", notes.substring(0, 6000)); // release notes are the biggest text in a listing
     o.put("_h", (o.optString("name") + " " + o.optString("sum") + " " + o.optString("cat") + " " + o.optString("by") + " " + o.optString("pkg")).toLowerCase(Locale.ROOT));
     to.add(o);

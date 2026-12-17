@@ -5,7 +5,7 @@ J=${JAVA_HOME:+$JAVA_HOME/bin}; [ -x "$J/javac" ] || J=$(dirname "$(readlink -f 
 rm -rf $O; mkdir -p $O/classes $O/gen
 sed 's/<manifest /<manifest package="app.yunoball" /' app/src/main/AndroidManifest.xml > $O/AndroidManifest.xml
 cp -r app/src/main/assets $O/assets; cp catalog/sources.txt CHANGELOG.md $O/assets/
-aapt package -f -m -M $O/AndroidManifest.xml -S app/src/main/res -A $O/assets -I $A -J $O/gen -F $O/u.apk --min-sdk-version 24 --target-sdk-version 34 --version-code 2302 --version-name 0.23.2 --rename-manifest-package io.github.wishissue.yunoball
+aapt package -f -m -M $O/AndroidManifest.xml -S app/src/main/res -A $O/assets -I $A -J $O/gen -F $O/u.apk --min-sdk-version 24 --target-sdk-version 34 --version-code 2400 --version-name 0.24.0 --rename-manifest-package io.github.wishissue.yunoball
 $J/javac -encoding utf-8 -nowarn -source 8 -target 8 -Xlint:-options -bootclasspath $A -d $O/classes $(find app/src/main/java $O/gen -name '*.java')
 dalvik-exchange --dex --min-sdk-version=24 --output=$O/classes.dex $O/classes
 (cd $O && zip -q u.apk classes.dex)

@@ -9,6 +9,7 @@
     <string name="nav_updates">Updates</string>
     <string name="nav_library">Library</string>
     <string name="nav_settings">Settings</string>
+    <string name="shortcut_search">Search</string>
 
     <!-- Notifications -->
     <string name="channel_updates">Updates</string>
@@ -31,6 +32,8 @@
     <string name="set_autocheck_sub">Look for new versions when Yunoball opens</string>
     <string name="set_bgdata">Check on mobile data</string>
     <string name="set_bgdata_sub">Let the background check run without Wi-Fi</string>
+    <string name="set_charging">Only while charging on Wi-Fi</string>
+    <string name="set_charging_sub">Background update checks wait for a charger and Wi-Fi</string>
     <string name="set_wifi">Wi-Fi only</string>
     <string name="set_wifi_sub">Don’t download on mobile data</string>
     <string name="set_ask">Ask before installing</string>
@@ -91,15 +94,42 @@
     <string name="sign_mismatch">The downloaded file is signed by someone else than your installed copy. Android will refuse to install it over the top.</string>
     <string name="sign_same">The downloaded file has the same signer as your installed copy.</string>
 
+    <string name="cancel">Cancel</string>
+    <string name="signer_title">%s has a different signature</string>
+    <string name="signer_body">The new download is signed with a different key than the copy on your phone. It may come from someone else, or the developer changed their key.\n\nAndroid will refuse to install it over your copy. The only way to switch is to uninstall the app first, and that erases the app’s data.\n\nNothing has been changed.</string>
+    <string name="signer_skipped">This version is now skipped. You can undo that on the app’s page.</string>
+    <string name="signer_uninstall">Uninstall and lose its data</string>
+
+    <!-- App page labels, updates -->
+    <string name="skip_version">Skip this version</string>
+    <string name="label_pinned">Pinned · no update prompts</string>
+    <string name="label_skipped">Version %s skipped</string>
+    <string name="label_fits">Fits your phone</string>
+    <string name="label_fits_tv">Fits your TV</string>
+    <string name="news_line">What’s new: %s</string>
+
     <!-- Backup -->
-    <string name="backup_title">Back up settings</string>
-    <string name="backup_sub">Save theme, sources, favorites, pins and skips to a file</string>
-    <string name="restore_title">Restore settings</string>
-    <string name="restore_sub">Load a file made by Back up settings</string>
+    <string name="backup_title">Back up</string>
+    <string name="backup_sub">Save your library, favorites and settings to a file</string>
+    <string name="restore_title">Restore</string>
+    <string name="restore_sub">Load a backup file and reinstall its apps</string>
     <string name="backup_done">Backup saved.</string>
     <string name="backup_failed">Could not save the backup.</string>
     <string name="restore_done">Settings restored.</string>
     <string name="restore_failed">That file is not a Yunoball backup.</string>
+    <string name="restore_all_here">Every app from your backup is already installed.</string>
+    <string name="restore_ask_sub">Apps from your backup that aren’t on this phone. They install one at a time, and you can cancel any of them.</string>
+    <string name="restore_install">Install</string>
+    <string name="restore_not_now">Not now</string>
+    <string name="restore_what">the apps from your backup</string>
+    <plurals name="restore_ask">
+        <item quantity="one">Install %d app from your backup?</item>
+        <item quantity="other">Install %d apps from your backup?</item>
+    </plurals>
+    <plurals name="restore_missing">
+        <item quantity="one">%d app from your backup isn’t available from your sources.</item>
+        <item quantity="other">%d apps from your backup aren’t available from your sources.</item>
+    </plurals>
     <string name="no_file_picker">No file picker found on this device.</string>
 
     <!-- Accessibility -->

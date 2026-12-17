@@ -309,6 +309,7 @@ public class Main extends Activity {
     if (!canInstall()) { toast("Installing is still switched off, so nothing was downloaded."); return; }
     if (p.equals("*")) { updateAllNow(); return; }
     if (p.equals("self")) { selfUpdate(true); return; }
+    if (p.equals("restore")) { offerRestore(); return; }
     for (JSONObject a : all) if (a.optString("id").equals(p)) { if (sel == null || !p.equals(sel.optString("id"))) openDetail(a); enqueue(a); return; }
   }
 
@@ -447,6 +448,8 @@ public class Main extends Activity {
     load(false); selfUpdate(false); justUpdated(); wantUpdateAll(getIntent()); wantOpen(getIntent()); sharedLink(getIntent());
     if (!prefs.getBoolean("onboarded", false)) openRepos(); else askNotify();
     Updates.schedule(this);
+    if (Build.VERSION.SDK_INT >= 25) bg.execute(new Runnable() { public void run() { Shortcuts.set(getApplicationContext()); } });
+    wantSearch(getIntent());
     bg.execute(new Runnable() { public void run() { trimIcons(); } });
     if (crash.exists()) try {
       final String log = read(crash); crash.delete();
@@ -460,9 +463,9 @@ public class Main extends Activity {
   @Override protected void onResume() {
     super.onResume(); resumed = true; current = this; Installer.lastActive = System.currentTimeMillis();
     Notes.cancel(this, Notes.FINISH); bg.execute(new Runnable() { public void run() { Widgets.refreshAll(Main.this); } }); // phone stats and colors catch up when you come back
-    showConfirm(); showConflict();
+    showConfirm(); showConflict(); showSigner();
     final String late = Installer.later; if (late != null) { Installer.later = null; rootF.post(new Runnable() { public void run() { Snack.show(Main.this, late); } }); }
-    if (dataReady) { refreshInstalled(); resumePending(); selfUpdate(false); }
+    if (dataReady) { refreshInstalled(); resumePending(); selfUpdate(false); offerRestore(); }
   }
   @Override protected void onPause() { super.onPause(); resumed = false; }
   @Override protected void onDestroy() { super.onDestroy(); if (current == this) current = null; for (Pop d : pops) if (d.isShowing()) d.dismiss(); img.getQueue().clear(); shotPool.getQueue().clear(); }
@@ -653,7 +656,7 @@ public class Main extends Activity {
     }
   }
   class Row {
-    final FrameLayout v; final Pic pic; final TextView name, sub; final Action action; JSONObject a;
+    final FrameLayout v; final Pic pic; final TextView name, sub, news; final Action action; JSONObject a;
     Row() {
       v = new FrameLayout(Main.this); v.setPadding(dp(10), dp(1), dp(10), dp(1)); v.setTag(this);
       LinearLayout in = box(0); in.setGravity(Gravity.CENTER_VERTICAL); in.setPadding(dp(14), dp(10), dp(6), dp(10)); in.setMinimumHeight(dp(76));
@@ -662,6 +665,7 @@ public class Main extends Activity {
       LinearLayout col = box(1); col.setGravity(Gravity.CENTER_VERTICAL);
       name = tx("", 16, 2); name.setSingleLine(); name.setEllipsize(TextUtils.TruncateAt.END); col.addView(name);
       sub = dimTx("", 13, 0); sub.setSingleLine(); sub.setEllipsize(TextUtils.TruncateAt.END); col.addView(sub, lp(-1, -2, 0, 3, 0, 0));
+      news = dimTx("", 13, 0); news.setSingleLine(); news.setEllipsize(TextUtils.TruncateAt.END); news.setVisibility(View.GONE); col.addView(news, lp(-1, -2, 0, 3, 0, 0));
       in.addView(col, lp(0, -2, 14, 0, 6, 0)); ((LinearLayout.LayoutParams) col.getLayoutParams()).weight = 1;
       action = new Action(Main.this); in.addView(action, dp(88), dp(48));
       tap(in, new Runnable() { public void run() { if (a != null) openDetail(a); } });
@@ -679,6 +683,8 @@ public class Main extends Activity {
       else s = !app.optString("sum").isEmpty() ? app.optString("sum") : app.optString("cat");
       if (app.optBoolean("mod")) s = "Mod  ·  " + s; else if (app.optBoolean("custom") && mode == 0) s = "Your source  ·  " + s;
       sub.setText(s); action.detail = sub; action.idle = s;
+      String what = mode == 1 ? News.of(app) : "";
+      news.setText(what.isEmpty() ? "" : getString(R.string.news_line, what)); news.setVisibility(what.isEmpty() ? View.GONE : View.VISIBLE);
       action.bind(app);
     }
   }
@@ -1041,6 +1047,7 @@ public class Main extends Activity {
     row(g, R.drawable.ic_refresh, getString(R.string.set_refresh), getString(R.string.set_refresh_sub), null, null, new Runnable() { public void run() { load(true); } });
     flag(g, R.drawable.ic_refresh, getString(R.string.set_autocheck), getString(R.string.set_autocheck_sub), "autocheck", true, null);
     flag(g, R.drawable.ic_wifi, getString(R.string.set_bgdata), getString(R.string.set_bgdata_sub), "bgany", false, new Runnable() { public void run() { Updates.reschedule(Main.this); } });
+    flag(g, R.drawable.ic_bolt, getString(R.string.set_charging), getString(R.string.set_charging_sub), "charging", false, new Runnable() { public void run() { Updates.reschedule(Main.this); } });
     flag(g, R.drawable.ic_wifi, getString(R.string.set_wifi), getString(R.string.set_wifi_sub), "wifi", false, null);
     flag(g, R.drawable.ic_download, getString(R.string.set_ask), getString(R.string.set_ask_sub), "askinstall", true, null);
 
@@ -1291,6 +1298,8 @@ public class Main extends Activity {
     c.addView(ar, lp(-1, -2, 24, 0, 20, 0));
     stateLine = dimTx("", 13, 1); stateLine.setPadding(dp(4), 0, 0, 0);
     c.addView(stateLine, lp(-2, -2, 24, 12, 24, 0));
+    String label = appLabel(a);
+    if (!label.isEmpty()) c.addView(dimTx(label, 13, 2), lp(-1, -2, 28, 6, 24, 0));
     if (a.optBoolean("mod")) {
       c.addView(dimTx("Mod: a third-party build. Use at your own risk.", 13, 1), lp(-1, -2, 28, 8, 24, 0));
     }
@@ -1307,7 +1316,7 @@ public class Main extends Activity {
       final String id = a.optString("id");
       extra.addView(new Btn(this, prefs.getBoolean("pin_" + id, false) ? "Unpin" : "Pin", Btn.OUTLINE, 0, false, new Runnable() { public void run() {
         boolean on = !prefs.getBoolean("pin_" + id, false); prefs.edit().putBoolean("pin_" + id, on).apply(); toast(on ? "Pinned. No updates for this app." : "Unpinned."); refreshInstalled(); rebuildDetail(); } }));
-      if (upIds.contains(id)) extra.addView(new Btn(this, "Skip version", Btn.OUTLINE, 0, false, new Runnable() { public void run() {
+      if (upIds.contains(id)) extra.addView(new Btn(this, getString(R.string.skip_version), Btn.OUTLINE, 0, false, new Runnable() { public void run() {
         prefs.edit().putString("skip_" + id, a.optString("ver")).apply(); toast("Skipped."); refreshInstalled(); rebuildDetail(); } }));
       else if (!a.optString("ver").isEmpty() && a.optString("ver").equals(prefs.getString("skip_" + id, ""))) extra.addView(new Btn(this, "Undo skip", Btn.OUTLINE, 0, false, new Runnable() { public void run() {
         prefs.edit().remove("skip_" + id).apply(); toast("This version is offered again."); refreshInstalled(); rebuildDetail(); } }));
@@ -1348,6 +1357,21 @@ public class Main extends Activity {
       c.addView(ac, lp(-1, -2, 20, 24, 20, 0));
     }
     refreshDetail();
+  }
+  /** The small line under the install state: pinned or skipped, and whether there is a build for this device. */
+  String appLabel(JSONObject a) {
+    String id = a.optString("id"), v = a.optString("ver"); List<String> parts = new ArrayList<>();
+    if (inst.get(pkg(a)) != null) {
+      if (prefs.getBoolean("pin_" + id, false)) parts.add(getString(R.string.label_pinned));
+      else if (!v.isEmpty() && v.equals(prefs.getString("skip_" + id, ""))) parts.add(getString(R.string.label_skipped, v.replaceFirst("^[vV]", "")));
+    }
+    if (fits(a)) parts.add(getString(tv ? R.string.label_fits_tv : R.string.label_fits));
+    return TextUtils.join("  ·  ", parts);
+  }
+  /** Only claimed on real data: a build that names one of this device's ABIs, or an F-Droid build (those are filtered by minSdk) with no native code. */
+  static boolean fits(JSONObject a) {
+    JSONObject b = build(a); if (b == null) return false;
+    JSONArray abi = b.optJSONArray("abi"); return abi != null && abi.length() > 0 || b.optLong("code") > 0;
   }
   /** Draws the open app page again in place, keeping the scroll position. */
   void rebuildDetail() {
@@ -1434,7 +1458,7 @@ public class Main extends Activity {
 
   // ---------- backup and restore ----------
   static final int REQ_BACKUP = 41, REQ_RESTORE = 42;
-  static final String[] BOOL_KEYS = {"mods", "autocheck", "wifi", "askinstall", "proxy", "anim", "bgany", "quiet"}, SET_KEYS = {"on", "repos", "fav"};
+  static final String[] BOOL_KEYS = {"mods", "autocheck", "wifi", "askinstall", "proxy", "anim", "bgany", "charging", "quiet"}, SET_KEYS = {"on", "repos", "fav"};
   static boolean has(String[] a, String k) { for (String x : a) if (x.equals(k)) return true; return false; }
   /** Only these settings are saved: never download paths, tokens or anything tied to this one phone. */
   JSONObject exportPrefs() throws JSONException {
@@ -1442,11 +1466,35 @@ public class Main extends Activity {
     for (Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
       String k = e.getKey(); Object v = e.getValue();
       if (v instanceof Boolean && (has(BOOL_KEYS, k) || k.startsWith("pin_"))) o.put(k, v);
-      else if (v instanceof Integer && (k.equals("theme") || k.equals("mode") || k.equals("sort"))) o.put(k, v);
+      else if (v instanceof Integer && (k.equals("theme") || k.equals("mode") || k.equals("sort") || k.equals("ui") || k.equals("wlook"))) o.put(k, v);
       else if (v instanceof String && k.startsWith("skip_")) o.put(k, v);
       else if (v instanceof Set && has(SET_KEYS, k)) o.put(k, new JSONArray((Set<?>) v));
     }
-    return new JSONObject().put("app", "yunoball").put("format", 1).put("version", buildInfo()).put("prefs", o);
+    return new JSONObject().put("app", "yunoball").put("format", 1).put("version", buildInfo()).put("prefs", o).put("library", exportLibrary());
+  }
+  /** The installed apps Yunoball knows, worked out from scratch: the screen's own list may not be loaded, or may show only TV apps. */
+  JSONArray exportLibrary() throws JSONException {
+    List<JSONObject> apps = Catalog.load(this, prefs, enabled(), null);
+    Map<String, PackageInfo> m = new HashMap<>();
+    for (PackageInfo p : getPackageManager().getInstalledPackages(0)) m.put(p.packageName, p);
+    Map<String, String> found = Match.find(this, prefs, apps, m);
+    JSONArray out = new JSONArray();
+    for (JSONObject a : apps) {
+      String k = found.get(a.optString("id"));
+      if (k != null) out.put(new JSONObject().put("id", a.optString("id")).put("pkg", k).put("name", a.optString("name")));
+    }
+    return out;
+  }
+  /** The library part of a backup, cleaned up. Backups from before 0.24 have none. */
+  static JSONArray cleanLibrary(JSONArray in) throws JSONException {
+    JSONArray out = new JSONArray();
+    for (int i = 0; in != null && i < in.length() && out.length() < 2000; i++) {
+      JSONObject x = in.optJSONObject(i); if (x == null) continue;
+      String id = x.optString("id"), pk = x.optString("pkg"), nm = x.optString("name");
+      if (id.isEmpty() || id.length() > 400 || pk.length() > 400 || nm.length() > 400) continue;
+      out.put(new JSONObject().put("id", id).put("pkg", pk).put("name", nm));
+    }
+    return out;
   }
   /** Reads a backup defensively: known keys only, right types only, sane sizes, https sources only. */
   void importPrefs(JSONObject root) throws Exception {
@@ -1457,6 +1505,7 @@ public class Main extends Activity {
       if (v instanceof Boolean && (has(BOOL_KEYS, k) || k.startsWith("pin_"))) ed.putBoolean(k, (Boolean) v);
       else if (v instanceof Integer) {
         int n = (Integer) v;
+        if ((k.equals("ui") && n >= 0 && n <= 2) || (k.equals("wlook") && n >= 0 && n < Widgets.LOOKS.length)) ed.putInt(k, n);
         if (k.equals("theme") && n >= 0 && n < TC.length) ed.putInt(k, n); else if (k.equals("mode") && n >= 0 && n <= 2) ed.putInt(k, n); else if (k.equals("sort") && n >= 0 && n <= 3) ed.putInt(k, n);
       }
       else if (v instanceof String && k.startsWith("skip_") && ((String) v).length() < 200) ed.putString(k, (String) v);
@@ -1467,7 +1516,61 @@ public class Main extends Activity {
       }
     }
     if (p.has("on")) ed.putBoolean("onboarded", true);
+    JSONArray lib = cleanLibrary(root.optJSONArray("library"));
+    if (lib.length() > 0) ed.putString("restore_lib", lib.toString()); else ed.remove("restore_lib");
     ed.commit();
+    Updates.reschedule(this); // the background check follows the restored Wi-Fi and charging choices
+  }
+  Pop restorePop; boolean restoreLooking;
+  /** After a restore, once the restored sources have loaded: offer to install what was in the library and isn't on this phone. */
+  void offerRestore() {
+    final String saved = prefs.getString("restore_lib", "");
+    if (saved.isEmpty() || restoreLooking || !resumed || isFinishing() || !dataReady || loading != null || repos != null || restorePop != null && restorePop.isShowing()) return;
+    restoreLooking = true;
+    bg.execute(new Runnable() { public void run() {
+      final List<JSONObject> todo = new ArrayList<>(); int lost = 0;
+      try {
+        JSONArray lib = new JSONArray(saved);
+        List<JSONObject> apps = fit(Catalog.load(Main.this, prefs, enabled(), null));
+        Map<String, PackageInfo> m = new HashMap<>();
+        for (PackageInfo p : getPackageManager().getInstalledPackages(0)) m.put(p.packageName, p);
+        Map<String, String> found = Match.find(Main.this, prefs, apps, m);
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < lib.length(); i++) {
+          JSONObject want = lib.getJSONObject(i); String id = want.optString("id"), pk = want.optString("pkg");
+          if (m.containsKey(pk) || found.containsKey(id)) continue;
+          JSONObject hit = null;
+          for (JSONObject a : apps) if (a.optString("id").equals(id)) { hit = a; break; }
+          if (hit == null && !pk.isEmpty()) for (JSONObject a : apps) if (!a.optBoolean("mod") && pk.equals(Match.pkgOf(a))) { hit = a; break; }
+          if (hit != null && (found.containsKey(hit.optString("id")) || m.containsKey(Match.pkgOf(hit)))) continue;
+          String hid = hit == null ? "" : hit.optString("id");
+          if (hit == null || build(hit) == null && !(hid.startsWith("http") && Sources.isLink(hid))) { lost++; continue; }
+          if (seen.add(hid)) todo.add(hit);
+        }
+      } catch (Exception e) { todo.clear(); lost = -1; }
+      final int missing = lost;
+      ui.post(new Runnable() { public void run() {
+        restoreLooking = false;
+        if (current != Main.this || !resumed || isFinishing() || loading != null || !saved.equals(prefs.getString("restore_lib", ""))) return;
+        if (missing < 0) { prefs.edit().remove("restore_lib").apply(); return; }
+        if (todo.isEmpty()) {
+          if (missing > 0 && !failed.isEmpty()) return; // a source didn't load: look again next time
+          prefs.edit().remove("restore_lib").apply();
+          toast(missing == 0 ? getString(R.string.restore_all_here) : getResources().getQuantityString(R.plurals.restore_missing, missing, missing));
+          return;
+        }
+        restorePop = new Pop(Main.this, R.drawable.ic_download, getResources().getQuantityString(R.plurals.restore_ask, todo.size(), todo.size()),
+            getString(R.string.restore_ask_sub) + (missing > 0 ? " " + getResources().getQuantityString(R.plurals.restore_missing, missing, missing) : ""));
+        for (JSONObject a : todo) restorePop.body.addView(dimTx("•  " + a.optString("name") + (a.optBoolean("mod") ? "  ·  Mod" : ""), 14, 1), lp(-1, -2, 0, 10, 0, 0));
+        restorePop.button(getString(R.string.restore_install), new Runnable() { public void run() {
+          if (prefs.getString("restore_lib", "").isEmpty()) return; // a second tap
+          if (!canInstall()) { permissionDialog("restore", getString(R.string.restore_what)); return; }
+          if (prefs.getBoolean("wifi", false) && Installer.metered()) { toast("Wi-Fi only is on."); return; }
+          prefs.edit().remove("restore_lib").apply();
+          for (JSONObject a : todo) enqueue(a);
+        } }).button(getString(R.string.restore_not_now), new Runnable() { public void run() { prefs.edit().remove("restore_lib").apply(); } }).open();
+      } });
+    } });
   }
   void backup() {
     try { startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE, "yunoball-backup.json"), REQ_BACKUP); }
@@ -1647,6 +1750,7 @@ public class Main extends Activity {
         if (urls.isEmpty()) return;
         if (auto) prefs.edit().putLong("last", System.currentTimeMillis()).apply();
         show(cached(urls), manual);
+        ui.post(new Runnable() { public void run() { offerRestore(); } });
       }
     });
   }
@@ -1855,12 +1959,42 @@ public class Main extends Activity {
     if (!pkg.isEmpty()) conflictPop.button("Uninstall it", new Runnable() { public void run() { try { startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg))); } catch (Exception e) { toast("Can't uninstall from here."); } } });
     conflictPop.button("Keep it", null).open();
   }
+  Pop signerPop;
+  /** A download turned out to be signed with a different key. One card at a time; Cancel is the main button. */
+  void showSigner() {
+    if (!resumed || isFinishing() || signerPop != null && signerPop.isShowing()) return;
+    String[] w = Signer.waiting.poll(); if (w == null) return;
+    final String name = w[0], pkg = w[1];
+    signerPop = new Pop(this, R.drawable.ic_shield, getString(R.string.signer_title, name),
+        getString(R.string.signer_body, name) + (w[2].equals("skipped") ? "\n\n" + getString(R.string.signer_skipped) : ""));
+    signerPop.button(getString(R.string.cancel), null);
+    if (!w[2].equals("self")) signerPop.button(getString(R.string.signer_uninstall), new Runnable() { public void run() {
+      try { startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg))); } catch (Exception e) { toast("Can't uninstall from here."); } } });
+    signerPop.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() { public void onDismiss(android.content.DialogInterface d) {
+      ui.post(new Runnable() { public void run() { showSigner(); } }); } });
+    signerPop.open();
+  }
   File apk(String id) { String p = prefs.getString("dl_" + id, ""); File f = new File(p); return p.isEmpty() || !f.exists() ? null : f; }
   @Override protected void onNewIntent(Intent i) {
     int want = i.getIntExtra("tab", -1);
     if (want >= 0 && want < 4) { if (sel != null) closeDetail(); showTab(want, true); i.removeExtra("tab"); }
     int wt = i.getIntExtra("tab", -1); if (wt >= 0 && wt < 4) { i.removeExtra("tab"); showTab(wt, false); }
-    wantUpdateAll(i); wantOpen(i); sharedLink(i);
+    wantUpdateAll(i); wantOpen(i); sharedLink(i); wantSearch(i);
+  }
+  /** The Search launcher shortcut: the Store tab with the keyboard up. */
+  void wantSearch(Intent i) {
+    if (i.getIntExtra("search", 0) != 1) return;
+    i.removeExtra("search");
+    if (repos != null || !prefs.getBoolean("onboarded", false)) return; // first run: sources come first
+    if (viewer != null) closeViewer();
+    if (sheet != null) closeSheet();
+    if (sel != null) closeDetail();
+    showTab(0, false);
+    ui.postDelayed(new Runnable() { public void run() {
+      if (search == null || isFinishing() || overlayOpen()) return;
+      search.requestFocus();
+      ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(search, 0);
+    } }, 450);
   }
   /** A link shared to Yunoball from a browser or GitHub opens "Add an app" with the link already in. */
   void sharedLink(final Intent i) {

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.24.0
+**Updates**
+- If a download is signed with a different key than the app on your phone, Yunoball stops before installing and explains why, including that switching means uninstalling and losing the app's data.
+- The Updates screen shows a short "What's new" line under an app when its listing has notes for that version.
+- New **Only while charging on Wi-Fi** switch in Settings, for the background update check.
+
+**App page**
+- A pinned app, or one whose current version you skipped, says so on its page.
+- "Fits your phone" appears when the listing has a build for your device.
+
+**Backup**
+- A backup now includes your library. After you restore it, Yunoball offers to install the apps that aren't on the phone yet.
+
+**Shortcuts**
+- Long-press the Yunoball icon for Updates and Search (Android 7.1 and newer).
+
 ## 0.23.2
 **Widget keeps up**
 - Download progress now moves on the widget while the download runs, not only when it starts and ends.

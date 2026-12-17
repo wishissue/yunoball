@@ -87,7 +87,8 @@ final class Installer {
         PowerManager.WakeLock awake = ((PowerManager) app.getSystemService(Context.POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "yunoball:install");
         try { awake.acquire(30 * 60000L); work.run(); }
         catch (Exception e) {
-          if (cancelled.contains(id) || "cancelled".equals(e.getMessage())) tell("Cancelled. Nothing was changed.");
+          if (e instanceof Signer.Changed) warnSigner(name);
+          else if (cancelled.contains(id) || "cancelled".equals(e.getMessage())) tell("Cancelled. Nothing was changed.");
           else fail(name + " failed: " + Sources.reason(e));
         } finally {
           synchronized (tasks) { running = null; tasks.remove(id); }
@@ -139,6 +140,12 @@ final class Installer {
     if (m != null && m.resumed) m.ui.post(new Runnable() { public void run() { Snack.show(m, s); } });
     else later = s;
   }
+  /** The dialog itself is in Main; with no screen in front, a notification says to come and look. */
+  private static void warnSigner(String name) {
+    final Main m = Main.current;
+    if (m != null && m.resumed) m.ui.post(new Runnable() { public void run() { m.showSigner(); } });
+    else Notes.message(app, "Couldn't update " + name + ". Open Yunoball to see why.");
+  }
   private static void fail(String s) { tell(s); Main m = Main.current; if (m == null || !m.resumed) Notes.message(app, s); }
 
   private static PackageInfo installed(String pkg, int flags) {
@@ -172,14 +179,12 @@ final class Installer {
       if (entry != null && !want.equals(p.packageName) && installed(want, 0) != null) throw new Exception("wrong package");
       String mine = entry == null ? null : have.get(id);
       if (mine != null && !mine.equals(p.packageName)) throw new Exception("this download is a different app than your installed copy (" + p.packageName + ")");
-      PackageInfo now = installed(p.packageName, PackageManager.GET_SIGNATURES);
-      if (now != null) {
-        PackageInfo next = pm.getPackageArchiveInfo(f.getPath(), PackageManager.GET_SIGNATURES);
-        if (next != null && next.signatures != null && now.signatures != null && !Arrays.equals(now.signatures, next.signatures)) {
-          // This download can never install over that copy, so stop offering it as an update.
-          if (entry != null) { prefs.edit().putString("skip_" + id, entry.optString("ver")).apply(); refresh(); }
-          throw new Exception("signed by someone else than your installed copy. Uninstall it first to switch");
-        }
+      if (installed(p.packageName, 0) != null && Signer.blocks(pm, p.packageName, f.getPath())) {
+        // This download can never install over that copy, so stop offering it as an update.
+        boolean skipped = entry != null && !entry.optString("ver").isEmpty();
+        if (skipped) { prefs.edit().putString("skip_" + id, entry.optString("ver")).apply(); refresh(); }
+        Signer.waiting.add(new String[]{name, p.packageName, entry == null ? "self" : skipped ? "skipped" : ""});
+        throw new Signer.Changed();
       }
       bad = false; prefs.edit().putString("dl_" + id, f.getPath()).apply();
       // Remember what this entry installs only once the file has passed every check.
