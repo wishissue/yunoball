@@ -2039,7 +2039,7 @@ public class Main extends Activity {
   }
   // ---------- Yunoball's own updates ----------
   void selfUpdate(final boolean manual) {
-    if (!manual && (!prefs.getBoolean("autocheck", true) || Installer.busy() || System.currentTimeMillis() - prefs.getLong("selfchk", 0) < 1800000L)) return; // at most every 30 minutes
+    if (!manual && (!prefs.getBoolean("autocheck", true) || Installer.busy() || System.currentTimeMillis() - prefs.getLong("selfchk", 0) < 60000L)) return; // every time the app comes to the front, at most once a minute
     if (Installer.prog.containsKey("self")) return;
     prefs.edit().putLong("selfchk", System.currentTimeMillis()).apply();
     bg.execute(new Runnable() {

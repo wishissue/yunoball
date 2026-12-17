@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.24.2
+**Updates**
+- Yunoball checks for its own update each time you open it.
+- The background check now notifies you about a new Yunoball version.
+
 ## 0.24.1
 **Sources**
 - If the main IzzyOnDroid server can't be reached, Yunoball now uses one of its official mirrors.

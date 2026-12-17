@@ -70,6 +70,14 @@ public class Updates extends JobService {
     Installer.init(this);
     new Thread() { public void run() {
       java.util.Set<String> found = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+      try { // Yunoball's own new version: said once per release, the update card appears when the app is opened
+        String tag = android.net.Uri.decode(Sources.webTag(Main.REPO));
+        String mine = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        if (Main.newer(tag, mine) && !tag.equals(prefs.getString("self_told", ""))) {
+          Notes.message(Updates.this, "Yunoball " + tag.replaceFirst("^[vV]", "") + " is ready. Open Yunoball to update.");
+          prefs.edit().putString("self_told", tag).apply();
+        }
+      } catch (Exception e) { /* offline: the next check tries again */ }
       java.util.List<String> urls = Sources.enabled(prefs);
       for (String u : urls) try {
         if (u.equals(Main.CATALOG)) try { Own.refresh(Updates.this); } catch (Exception e) { /* use the copy we have */ }
