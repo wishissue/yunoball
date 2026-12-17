@@ -101,6 +101,10 @@ final class Sources {
     synchronized (locks) { lock = locks.get(url); if (lock == null) locks.put(url, lock = new Object()); }
     synchronized (lock) { fetch(url, cache, prefs); }
   }
+  /** IzzyOnDroid's official mirrors, tried in this order when the main server can't be reached. */
+  static final String[] IZZY = {"https://apt.izzysoft.de/fdroid/repo", "https://izzy.zw.is/fdroid/repo",
+      "https://packages.codeberg.org/~izzy/fdroid/repo", "https://izzy.katastima.org/fdroid/repo"};
+  static String[] hosts(String base) { return base.equals(IZZY[0]) ? IZZY : new String[]{base}; }
   private static void fetch(String url, File cache, SharedPreferences prefs) throws Exception {
     if (url.equals(Main.CATALOG)) { orion(cache, prefs); return; }
     if (isLink(url)) {
@@ -122,14 +126,23 @@ final class Sources {
     }
     boolean plain = url.endsWith(".json") && !url.endsWith("/index-v2.json");
     String base = url.replaceAll("/index-v2\\.json$", "").replaceAll("/+$", "");
-    HttpURLConnection c = (HttpURLConnection) new URL(plain ? url : base + "/index-v2.json").openConnection();
-    c.setConnectTimeout(15000); c.setReadTimeout(60000);
-    String tag = prefs.getString("etag_" + url, "");
-    if (cache.exists() && !tag.isEmpty()) c.setRequestProperty("If-None-Match", tag);
-    int code = c.getResponseCode();
+    String saved = prefs.getString("etag_" + url, ""); // "server\netag": an ETag only means something to the server that sent it
+    String[] hosts = plain ? new String[]{url} : hosts(base);
+    HttpURLConnection c = null; int code = 0; IOException fail = null;
+    for (String h : hosts) {
+      try {
+        c = (HttpURLConnection) new URL(plain ? h : h + "/index-v2.json").openConnection();
+        c.setConnectTimeout(15000); c.setReadTimeout(60000);
+        c.setRequestProperty("User-Agent", "Yunoball (Android)");
+        if (cache.exists() && saved.startsWith(h + "\n")) c.setRequestProperty("If-None-Match", saved.substring(h.length() + 1));
+        code = c.getResponseCode();
+        if (code != 200 && code != 304) throw new IOException("server said " + code);
+        if (!plain) base = h; // apps, icons and APKs then come from the server that answered
+        fail = null; break;
+      } catch (IOException e) { fail = e; c.disconnect(); }
+    }
+    if (fail != null) throw fail;
     if (code == 304) return;
-    if (code == 404 && url.equals(Main.CATALOG)) return; // not published yet: the built-in copy is used
-    if (code != 200) throw new IOException("server said " + code);
     File part = new File(cache.getPath() + ".part");
     try {
       if (plain) {
@@ -142,7 +155,7 @@ final class Sources {
         fdroid(r, w, base);
       }
       if (!part.renameTo(cache)) throw new IOException("could not save");
-      String e = c.getHeaderField("ETag"); prefs.edit().putString("etag_" + url, e == null ? "" : e).apply();
+      String e = c.getHeaderField("ETag"); prefs.edit().putString("etag_" + url, e == null ? "" : (plain ? url : base) + "\n" + e).apply();
     } finally { part.delete(); }
   }
 

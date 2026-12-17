@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.24.1
+**Sources**
+- If the main IzzyOnDroid server can't be reached, Yunoball now uses one of its official mirrors.
+
 ## 0.24.0
 **Updates**
 - If a download is signed with a different key than the app on your phone, Yunoball stops before installing and explains why, including that switching means uninstalling and losing the app's data.
