@@ -44,6 +44,11 @@
     <string name="set_storage">Storage and sources</string>
     <string name="set_community">Help and community</string>
     <string name="set_about">About and credits</string>
+    <string name="set_device">Device mode</string>
+    <string name="set_device_sub">Auto follows this device. Mobile and TV apps are never mixed.</string>
+    <string name="mode_auto">Auto</string>
+    <string name="mode_mobile">Mobile</string>
+    <string name="mode_tv">TV</string>
     <string name="mode_system">System</string>
     <string name="mode_light">Light</string>
     <string name="mode_dark">Dark</string>
@@ -104,5 +109,9 @@
     <string name="a11y_open_app">Open %s</string>
     <string name="a11y_queued_app">%s, queued, tap to cancel</string>
     <string name="a11y_downloading_app">%s, downloading, tap to cancel</string>
+    <string name="a11y_getting_app">%s, getting started, tap to cancel</string>
     <string name="a11y_installing_app">%s, installing, tap to cancel</string>
+    <string name="wd_live">One widget that shows what matters right now: downloads, updates, or how your phone is doing</string>
+    <string name="set_widget">Widget look</string>
+    <string name="set_widget_sub">Colors and style of the home screen widget</string>
 </resources>

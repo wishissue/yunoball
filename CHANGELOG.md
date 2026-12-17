@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.23.2
+**Widget keeps up**
+- Download progress now moves on the widget while the download runs, not only when it starts and ends.
+- Finishing an install removes it from the widget's update count straight away.
+- The widget's 15-minute refresh now also looks for new updates every couple of hours, so "N apps need an update" shows up without opening Yunoball. It follows your Wi-Fi-only setting.
+
+## 0.23.1
+**Updates arrive sooner**
+- Yunoball now asks each installed app's own project for its newest release (GitHub, GitLab or Codeberg) instead of trusting a list that can be hours or days behind. An update is only shown when that release really has an APK. Mods and repositories that hold many apps still follow the catalog.
+- Checked when you open the app, on pull-to-refresh (which now waits for the answer before saying "All up to date"), and by the background check, which now runs every 6 hours instead of 12.
+
+## 0.23.0
+**Home screen widget**
+- **One widget that shows what matters right now.** While an app downloads: a wavy progress ring or bar with its name, size and speed. When there are updates: "4 apps need an update", and only then. Otherwise: how your phone is doing (battery, memory, storage, and uptime or temperature on bigger sizes).
+- No buttons to tap or hunt for. Tap it and it opens the right place in Yunoball.
+- Drawn in Material 3 Expressive style: big rounded shape, scalloped cookie shapes, big friendly numbers. It is painted at the exact size you give it, in separate small, wide and tall layouts, so it never stretches or squeezes.
+- Six looks: Dynamic (wallpaper colors, Android 12+), Mono, Ocean, Sunset, Forest and Berry, each with light and dark. Change it in Settings > Widget look, or from the widget's Reconfigure option.
+- Phone stats refresh about every 15 minutes while the widget is on your home screen. It adds no permissions.
+
+## 0.22.0
+**Feels better**
+- **Install button redesigned.** A lone app now says *Getting…* instead of *Queued*; *Queued* only shows when another app is genuinely ahead of it. A smooth liquid fill follows the percentage, then *Installing*, then a small spring pop when it becomes *Open*.
+- The line under each app shows live progress: size so far and download speed.
+- Sheets and app pages open with a soft spring. What is behind them gently blurs and steps back (Android 12+).
+- **Gestures:** swipe from the left edge to go back (the page follows your finger), pull a sheet down to close it, swipe sideways between tabs, long-press an app for quick actions.
+
+**Faster**
+- Big files download over several connections at once. If a server does not support it, Yunoball quietly uses the normal resumable download.
+
+**Modes**
+- New **Device mode** in Settings: Auto, Mobile or TV. Mobile shows only phone apps, TV only TV apps. Auto picks by the device.
+
+**Safer**
+- Removed the "update without asking twice" feature and its permission, and the large-heap flag. Cleartext traffic is now explicitly off.
+- The bundled first-run app list no longer includes patching tools or apps that mention unofficial Spotify/YouTube clients. They still load from your sources if you add them.
+
 ## 0.21.0
 **Faster**
 - Sources load **side by side**, so one slow server no longer holds the others back.

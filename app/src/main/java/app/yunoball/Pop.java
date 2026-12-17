@@ -20,13 +20,13 @@ import android.widget.TextView;
  */
 class Pop extends Dialog {
   private final Main m; final LinearLayout body, buttons;
-  private final TextView title, sub;
+  private final TextView title, sub; private boolean deep; private final View card;
 
   Pop(Main m, int icon, String heading, String under) {
     super(m, m.dark ? R.style.PopDark : R.style.PopLight);
     this.m = m;
     requestWindowFeature(Window.FEATURE_NO_TITLE);
-    LinearLayout card = m.box(1); card.setBackground(m.rr(m.dark ? m.sc : m.bg0, 28)); card.setPadding(m.dp(24), m.dp(24), m.dp(24), m.dp(18));
+    LinearLayout card = m.box(1); this.card = card; card.setBackground(m.rr(m.dark ? m.sc : m.bg0, 28)); card.setPadding(m.dp(24), m.dp(24), m.dp(24), m.dp(18));
     FrameLayout badge = new FrameLayout(m); badge.setBackground(m.rr(m.pri, 100));
     ImageView ic = new ImageView(m);
     if (icon == 0) { ic.setImageDrawable(m.smile(m.pri, m.onPri)); badge.addView(ic, new FrameLayout.LayoutParams(m.dp(52), m.dp(52), Gravity.CENTER)); }
@@ -54,15 +54,22 @@ class Pop extends Dialog {
     return this;
   }
 
+  @Override public void dismiss() {
+    if (deep) { deep = false; m.depth(false); }
+    super.dismiss();
+  }
+
   Pop open() {
     if (m.isFinishing()) return this;
     show();
+    if (!deep) { deep = true; m.depth(true); } // what is behind softly blurs, so the card has the attention
+    if (m.anim) { card.setAlpha(0); card.setScaleX(.92f); card.setScaleY(.92f); card.animate().alpha(1).scaleX(1).scaleY(1).setDuration(420).setInterpolator(Fx.SNAP).start(); }
     Window w = getWindow();
     if (w != null) {
       w.setBackgroundDrawable(new ColorDrawable(0));
       WindowManager.LayoutParams p = w.getAttributes();
       p.width = Math.min(m.getResources().getDisplayMetrics().widthPixels - m.dp(40), m.dp(420));
-      p.height = ViewGroup.LayoutParams.WRAP_CONTENT; p.dimAmount = .6f;
+      p.height = ViewGroup.LayoutParams.WRAP_CONTENT; p.dimAmount = android.os.Build.VERSION.SDK_INT >= 31 && m.anim ? .4f : .6f;
       w.setAttributes(p);
     }
     m.pops.add(this);

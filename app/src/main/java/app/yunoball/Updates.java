@@ -43,7 +43,7 @@ public class Updates extends JobService {
     JobInfo old = s.getPendingJob(1);
     // persisted, so the check still runs after the phone restarts
     if (old == null || !old.isPersisted()) s.schedule(new JobInfo.Builder(1, new ComponentName(c, Updates.class))
-        .setPeriodic(12 * 3600000L).setPersisted(true).setRequiredNetworkType(any ? JobInfo.NETWORK_TYPE_ANY : JobInfo.NETWORK_TYPE_UNMETERED).build());
+        .setPeriodic(6 * 3600000L).setPersisted(true).setRequiredNetworkType(any ? JobInfo.NETWORK_TYPE_ANY : JobInfo.NETWORK_TYPE_UNMETERED).build());
   }
   /** Applies a changed network rule: the old job is replaced. */
   static void reschedule(Context c) {
@@ -52,6 +52,11 @@ public class Updates extends JobService {
   }
   @Override public boolean onStartJob(final JobParameters job) {
     final SharedPreferences prefs = getSharedPreferences("y", 0);
+    if (job.getJobId() == 2) { // the light job that keeps the widget fresh, and every couple of hours looks for updates too
+      Widgets.refreshAll(this);
+      boolean metered = ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).isActiveNetworkMetered();
+      if (!prefs.getBoolean("autocheck", true) || System.currentTimeMillis() - prefs.getLong("lastcheck", 0) < 2 * 3600000L || metered && !prefs.getBoolean("bgany", false)) return false;
+    }
     Main.token = prefs.getString("ghtoken", "");
     if (!prefs.getBoolean("autocheck", true)) return false;
     Installer.init(this);
@@ -66,10 +71,14 @@ public class Updates extends JobService {
       java.util.Map<String, PackageInfo> installed = new java.util.HashMap<>();
       for (PackageInfo p : getPackageManager().getInstalledPackages(0)) installed.put(p.packageName, p);
       java.util.Map<String, String> have = Match.find(Updates.this, prefs, apps, installed);
+      java.util.List<JSONObject> mine = new java.util.ArrayList<>(); for (JSONObject a : apps) if (have.containsKey(a.optString("id"))) mine.add(a);
+      try { Live.check(Updates.this, mine, 0); } catch (Throwable e) { /* the list we have still counts */ }
+      java.util.List<JSONObject> ups = new java.util.ArrayList<>();
       for (JSONObject a : apps) {
         String p = have.get(a.optString("id"));
-        if (p != null && outdated(prefs, a, installed.get(p))) found.add(a.optString("name"));
+        if (p != null && outdated(prefs, a, installed.get(p))) { found.add(a.optString("name")); ups.add(a); }
       }
+      Widgets.save(Updates.this, ups); prefs.edit().putLong("lastcheck", System.currentTimeMillis()).apply();
       if (!found.isEmpty()) Notes.updates(Updates.this, found);
       jobFinished(job, false);
     } }.start();

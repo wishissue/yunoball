@@ -30,6 +30,11 @@ final class Installer {
   static final Map<String, Integer> prog = new ConcurrentHashMap<>();
   /** id -> {bytes done, bytes in total}. */
   static final Map<String, long[]> size = new ConcurrentHashMap<>();
+  /** id -> bytes per second, smoothed. */
+  /** id -> app name, for the Downloads widget. */
+  static final Map<String, String> names = new ConcurrentHashMap<>();
+  static String runningId() { synchronized (tasks) { return running; } }
+  static final Map<String, Float> speed = new ConcurrentHashMap<>();
   static final Set<String> cancelled = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
   /** Listing id -> installed package, kept current by Main. */
   static volatile Map<String, String> have = new HashMap<>();
@@ -53,14 +58,30 @@ final class Installer {
     Main.token = prefs.getString("ghtoken", "");
   }
 
+  /** One calm line describing what is happening, or null when nothing is. */
+  static String line(String id) {
+    Integer p = prog.get(id); if (p == null) return null;
+    if (waiting(id)) return "Waiting for its turn";
+    if (p > 100) return "Installing…";
+    long[] z = size.get(id); if (z == null) return "Getting ready…";
+    Float v = speed.get(id);
+    return Notes.mb(z[0]) + " of " + Notes.mb(z[1]) + (v != null && v > 2048 ? "  ·  " + rate(v) : "");
+  }
+  static String rate(float bps) { return bps >= 1048576f ? String.format(Locale.US, "%.1f MB/s", bps / 1048576f) : String.format(Locale.US, "%d KB/s", (int) (bps / 1024f)); }
+
   static boolean busy() { synchronized (tasks) { return !tasks.isEmpty(); } }
+
+  /** True only while another app is being worked on first. A lone app is never "queued", it is just getting started. */
+  static boolean waiting(String id) {
+    synchronized (tasks) { Integer p = prog.get(id); return p != null && p < 0 && running != null && !running.equals(id); }
+  }
 
   interface Work { void run() throws Exception; }
 
   private static void add(final String id, final String name, final Work work) {
     synchronized (tasks) {
       if (tasks.containsKey(id)) return;
-      cancelled.remove(id); prog.put(id, -1);
+      cancelled.remove(id); prog.put(id, -1); names.put(id, name);
       tasks.put(id, queue.submit(new Runnable() { public void run() {
         synchronized (tasks) { if (!tasks.containsKey(id)) return; running = id; }
         PowerManager.WakeLock awake = ((PowerManager) app.getSystemService(Context.POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "yunoball:install");
@@ -70,7 +91,7 @@ final class Installer {
           else fail(name + " failed: " + Sources.reason(e));
         } finally {
           synchronized (tasks) { running = null; tasks.remove(id); }
-          prog.remove(id); size.remove(id); cancelled.remove(id);
+          prog.remove(id); size.remove(id); speed.remove(id); cancelled.remove(id);
           if (awake.isHeld()) awake.release();
           changed(); DownloadService.settle();
         }
@@ -87,7 +108,7 @@ final class Installer {
         cancelled.add(id);
         final HttpURLConnection c = live;
         if (c != null) new Thread() { public void run() { try { c.disconnect(); } catch (Exception e) { } } }.start();
-      } else { f.cancel(false); tasks.remove(id); prog.remove(id); size.remove(id); }
+      } else { f.cancel(false); tasks.remove(id); prog.remove(id); size.remove(id); speed.remove(id); }
     }
     changed(); DownloadService.settle();
   }
@@ -110,7 +131,7 @@ final class Installer {
     } });
   }
 
-  private static void changed() { Main m = Main.current; if (m != null) m.tick(true); }
+  private static void changed() { Main m = Main.current; if (m != null) m.tick(true); Widgets.downloads(app); }
 
   /** Shown in the app, or kept until the app is opened again. */
   static void tell(final String s) {
@@ -168,7 +189,7 @@ final class Installer {
         ed.apply();
       }
       if (cancelled.contains(id)) throw new Exception("cancelled");
-      prog.put(id, 101); size.remove(id); changed(); Notes.installing(app, id, name);
+      prog.put(id, 101); size.remove(id); speed.remove(id); changed(); Notes.installing(app, id, name);
       curId = id; curName = name; curPkg = p.packageName; curFile = f;
       await(id, commit(f, p.packageName));
     } finally {
@@ -192,6 +213,7 @@ final class Installer {
     for (int attempt = 0; ; ) {
       checkCancel(id);
       if (!"self".equals(id) && prefs.getBoolean("wifi", false) && metered()) throw new Exception("Wi-Fi only is on. The download continues from here next time");
+      if (attempt == 0 && part.length() == 0 && fast(id, name, url, part)) return;
       try {
         long done = part.length();
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection(); live = c;
@@ -214,7 +236,7 @@ final class Installer {
         long len = c.getContentLengthLong(), total = len > 0 ? len + done : -1, got = done;
         if (total > 0 && app.getCacheDir().getUsableSpace() < total - done + total) throw new Exception("not enough free space");
         if (code == 200) { String etag = c.getHeaderField("ETag"); if (etag == null || etag.startsWith("W/")) tag.delete(); else write(tag, etag); }
-        long shown = 0;
+        long shown = 0, mark = System.currentTimeMillis(), markGot = got;
         try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(part, code == 206)) {
           byte[] b = new byte[65536]; prog.put(id, 0); changed();
           for (int r; (r = in.read(b)) > 0; ) {
@@ -222,7 +244,9 @@ final class Installer {
             o.write(b, 0, r); got += r;
             long t = System.currentTimeMillis();
             if (total > 0) { prog.put(id, (int) Math.min(100, got * 100 / total)); size.put(id, new long[]{got, total}); }
+            if (t - mark >= 500) { float now = (got - markGot) * 1000f / (t - mark), old = speed.containsKey(id) ? speed.get(id) : now; speed.put(id, old * .6f + now * .4f); mark = t; markGot = got; }
             Main m = Main.current; if (m != null) m.tick(false);
+            Widgets.downloads(app); // the home screen widget moves with the download
             if (t - shown >= 600) { shown = t; Notes.downloading(app, id, name, got, total); }
           }
         }
@@ -238,6 +262,99 @@ final class Installer {
     }
   }
 
+  /**
+   * Big files come down over several connections at once. Only used for a fresh download when the server answers byte
+   * ranges and the file is large enough to matter. Anything unexpected throws the attempt away and the normal
+   * single-connection (and resumable) download takes over, so this can only make things faster, never worse.
+   */
+  private static boolean fast(final String id, String name, final String url, File part) throws Exception {
+    final int parts = 4; final long minSize = 6L << 20;
+    final String etag;
+    final long total;
+    try {
+      HttpURLConnection p = (HttpURLConnection) new URL(url).openConnection();
+      p.setConnectTimeout(15000); p.setReadTimeout(20000);
+      p.setRequestProperty("User-Agent", "Yunoball (Android)"); p.setRequestProperty("Accept-Encoding", "identity"); p.setRequestProperty("Range", "bytes=0-0");
+      int code = p.getResponseCode(); String cr = p.getHeaderField("Content-Range"), et = p.getHeaderField("ETag");
+      try { p.disconnect(); } catch (Exception e) { }
+      if (code != 206 || cr == null || cr.indexOf('/') < 0) return false;
+      long t = Long.parseLong(cr.substring(cr.indexOf('/') + 1).trim());
+      if (t < minSize || app.getCacheDir().getUsableSpace() < t * 2) return false;
+      total = t; etag = et == null || et.startsWith("W/") ? "" : et;
+    } catch (IOException | NumberFormatException e) { return false; }
+    checkCancel(id);
+
+    final File tmp = new File(part.getPath() + ".fast");
+    final java.util.concurrent.atomic.AtomicLong got = new java.util.concurrent.atomic.AtomicLong();
+    final java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean(), failed = new java.util.concurrent.atomic.AtomicBoolean();
+    final List<HttpURLConnection> open = Collections.synchronizedList(new ArrayList<HttpURLConnection>());
+    final RandomAccessFile raf = new RandomAccessFile(tmp, "rw");
+    final java.nio.channels.FileChannel ch = raf.getChannel();
+    List<Thread> ws = new ArrayList<>();
+    boolean ok = false;
+    try {
+      raf.setLength(total);
+      prog.put(id, 0); changed();
+      long each = (total + parts - 1) / parts;
+      for (int i = 0; i < parts; i++) {
+        final long from = i * each, to = Math.min(total, from + each) - 1; if (from > to) break;
+        Thread w = new Thread() { public void run() {
+          long at = from;
+          try {
+            for (int tries = 0; at <= to && !stop.get(); ) {
+              long before = at;
+              try {
+                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection(); open.add(c);
+                c.setConnectTimeout(15000); c.setReadTimeout(20000);
+                c.setRequestProperty("User-Agent", "Yunoball (Android)"); c.setRequestProperty("Accept-Encoding", "identity");
+                c.setRequestProperty("Range", "bytes=" + at + "-" + to); if (!etag.isEmpty()) c.setRequestProperty("If-Range", etag);
+                String cr = null;
+                if (c.getResponseCode() != 206 || (cr = c.getHeaderField("Content-Range")) == null || !cr.startsWith("bytes " + at + "-")) throw new Exception("range refused");
+                try (InputStream in = c.getInputStream()) {
+                  byte[] b = new byte[65536];
+                  for (int r; at <= to && !stop.get() && (r = in.read(b, 0, (int) Math.min(b.length, to - at + 1))) > 0; ) {
+                    java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(b, 0, r);
+                    while (bb.hasRemaining()) at += ch.write(bb, at);
+                    got.addAndGet(r);
+                  }
+                }
+                if (at == before && at <= to && !stop.get()) throw new IOException("no data"); // an empty answer counts as a failed try
+              } catch (IOException e) {
+                if (at > before) tries = 0;
+                if (++tries >= 4 || stop.get()) throw e;
+                try { Thread.sleep(400L * tries); } catch (InterruptedException ie) { return; }
+              }
+            }
+          } catch (Exception e) { failed.set(true); stop.set(true); }
+        } };
+        ws.add(w);
+      }
+      for (Thread w : ws) w.start();
+      long shown = 0, mark = System.currentTimeMillis(), markGot = 0;
+      while (true) {
+        boolean alive = false; for (Thread w : ws) alive |= w.isAlive();
+        checkCancel(id);
+        long g = Math.min(total, got.get()), t = System.currentTimeMillis();
+        prog.put(id, (int) Math.min(100, g * 100 / total)); size.put(id, new long[]{g, total});
+        if (t - mark >= 500) { float now = (g - markGot) * 1000f / (t - mark), old = speed.containsKey(id) ? speed.get(id) : now; speed.put(id, old * .6f + now * .4f); mark = t; markGot = g; }
+        Main m = Main.current; if (m != null) m.tick(false);
+        Widgets.downloads(app);
+        if (t - shown >= 600) { shown = t; Notes.downloading(app, id, name, g, total); }
+        if (failed.get() || !alive) break;
+        Thread.sleep(120);
+      }
+      for (Thread w : ws) w.join();
+      ok = !failed.get() && got.get() >= total;
+    } finally {
+      stop.set(true);
+      synchronized (open) { for (HttpURLConnection c : open) { final HttpURLConnection cc = c; new Thread() { public void run() { try { cc.disconnect(); } catch (Exception e) { } } }.start(); } }
+      try { raf.close(); } catch (IOException e) { }
+      if (!ok) tmp.delete();
+    }
+    if (!ok || tmp.length() != total || !tmp.renameTo(part)) { tmp.delete(); part.delete(); prog.put(id, 0); size.remove(id); return false; }
+    return true;
+  }
+
   private static String read(File f) {
     try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"))) { String s = r.readLine(); return s == null ? "" : s; }
     catch (IOException e) { return ""; }
@@ -251,7 +368,6 @@ final class Installer {
     sp.setAppPackageName(pkg); sp.setSize(f.length());
     if (Build.VERSION.SDK_INT >= 26) sp.setInstallReason(PackageManager.INSTALL_REASON_USER);
     // Android 12+: updating an app Yunoball installed itself needs no second question.
-    if (Build.VERSION.SDK_INT >= 31 && prefs.getBoolean("quiet", true)) sp.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
     int id = pi.createSession(sp);
     session = id; installDone = false; confirm = null; lastActive = System.currentTimeMillis();
     boolean sent = false;
@@ -269,6 +385,10 @@ final class Installer {
    * Waits for Android to finish this install, and never for ever: a cancel tap ends it at once, a window that never shows
    * (or was dismissed) ends it after 20 seconds with you in the app, and ten minutes is the most it will wait.
    */
+  /** Woken the moment Android answers, so the waiting loop never sits out a timer. */
+  private static final Object doneLock = new Object();
+  private static void napDone(long ms) throws InterruptedException { synchronized (doneLock) { if (!installDone) doneLock.wait(ms); } }
+
   private static void await(String id, int sid) throws Exception {
     PackageInstaller pi = app.getPackageManager().getPackageInstaller();
     long start = System.currentTimeMillis();
@@ -277,7 +397,7 @@ final class Installer {
       if (cancelled.contains(id)) { try { pi.abandonSession(sid); } catch (Exception e) { } throw new Exception("cancelled"); }
       PackageInstaller.SessionInfo si = null; try { si = pi.getSessionInfo(sid); } catch (Exception e) { }
       if (si == null) { // Android has closed the session; give its answer a moment to arrive before starting the next one
-        for (int i = 0; i < 20 && !installDone; i++) Thread.sleep(250);
+        for (long end = System.currentTimeMillis() + 5000, left; !installDone && (left = end - System.currentTimeMillis()) > 0; ) napDone(left);
         refresh(); return;
       }
       Main m = Main.current;
@@ -286,7 +406,7 @@ final class Installer {
         throw new Exception("Android did not show its install window. Tap Get to try again");
       }
       if (now - start > 600000) { try { pi.abandonSession(sid); } catch (Exception e) { } throw new Exception("Android took too long to answer. Tap Get to try again"); }
-      Thread.sleep(250);
+      napDone(250);
     }
   }
 
@@ -318,6 +438,9 @@ final class Installer {
         String signer = Updates.signer(installed(curPkg, PackageManager.GET_SIGNATURES));
         if (!signer.isEmpty()) prefs.edit().putString("sig_" + curId, signer).apply();
       }
+      final String doneId = curId;
+      if (!selfInstall && doneId != null) Widgets.installed(app, doneId); // the widget stops asking for an update that was just done
+      if (!selfInstall && doneId != null && m != null) m.ui.post(new Runnable() { public void run() { m.markInstalled(doneId); } }); // the button says Open at once
       cleanApks(); tell(curName + " is installed."); refresh();
       if (!selfInstall && (m == null || !m.resumed)) Notes.installed(app, curName, curPkg);
     }
@@ -332,7 +455,7 @@ final class Installer {
       else Notes.message(app, "Couldn't replace " + curName + ". Open Yunoball to see why.");
     }
     else fail("Install failed: " + msg);
-    installDone = true;
+    installDone = true; synchronized (doneLock) { doneLock.notifyAll(); }
   }
 
   /** Removes saved installers once that version is on the phone. */

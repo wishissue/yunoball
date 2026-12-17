@@ -4,6 +4,7 @@ import android.animation.ValueAnimator;
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -125,13 +126,18 @@ class Pic extends View {
 
 /**
  * The install button at the end of every list row. One tap = download + install.
- * Get = tonal, Update = filled, Open = outlined, while working it becomes a progress pill (tap to cancel).
+ * Get = tonal, Update = filled, Open = outlined. While working it becomes a liquid progress pill (tap to cancel):
+ * Queued (only when another app is first), Getting (starting up), a percentage that fills smoothly, then Installing.
+ * Colours and labels morph between states instead of jumping.
  */
 class Action extends View {
-  static final int GET = 0, UPDATE = 1, OPEN = 2, QUEUED = 3, PROG = 4, INSTALLING = 5;
+  static final int GET = 0, UPDATE = 1, OPEN = 2, WAIT = 3, PROG = 4, INSTALLING = 5, GETTING = 6;
   final Main m; JSONObject app; int st = -1, prog;
-  final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), stroke = new Paint(Paint.ANTI_ALIAS_FLAG), txt = new Paint(Paint.ANTI_ALIAS_FLAG), focus = new Paint(Paint.ANTI_ALIAS_FLAG);
-  final RectF rf = new RectF(), rs = new RectF(); final Path clip = new Path(); final Drawable icStop;
+  /** The grey line under the app name; shows size and speed while working, `idle` otherwise. */
+  TextView detail; CharSequence idle = "";
+  final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), stroke = new Paint(Paint.ANTI_ALIAS_FLAG), txt = new Paint(Paint.ANTI_ALIAS_FLAG), focus = new Paint(Paint.ANTI_ALIAS_FLAG), liquid = new Paint(Paint.ANTI_ALIAS_FLAG), shine = new Paint(Paint.ANTI_ALIAS_FLAG);
+  final RectF rf = new RectF(), rs = new RectF(), rb = new RectF(); final Path clip = new Path(); final Drawable icStop;
+  int fFill, fStroke, fTxt, tFill, tStroke, tTxt; float morph = 1, shown, target; String label = "", oldLabel = ""; ValueAnimator mv; long last;
 
   Action(Main m) {
     super(m);
@@ -149,50 +155,110 @@ class Action extends View {
 
   void bind(JSONObject a) { app = a; refresh(); }
 
+  /** Fill, outline and text colour for a state; "none" is the same colour fully transparent so it can fade. */
+  int[] colors(int s) {
+    int noFill = Fx.alpha(m.secC, 0), noStroke = Fx.alpha(m.outline, 0);
+    switch (s) {
+      case GET: return new int[]{m.secC, noStroke, m.fg};
+      case UPDATE: return new int[]{m.pri, noStroke, m.onPri};
+      case OPEN: return new int[]{noFill, m.outline, m.fg};
+      case WAIT: return new int[]{noFill, m.outline, m.dim};
+      default: return new int[]{noFill, m.outline, m.fg};
+    }
+  }
+
+  int[] now() {
+    float t = Fx.clamp(morph);
+    return new int[]{Fx.blend(fFill, tFill, t), Fx.blend(fStroke, tStroke, t), Fx.blend(fTxt, tTxt, t)};
+  }
+
+  void go(int s, String lab) {
+    boolean first = st < 0, wasWorking = st == PROG || st == INSTALLING || st == GETTING;
+    int[] cur = first ? colors(s) : now(), to = colors(s);
+    fFill = cur[0]; fStroke = cur[1]; fTxt = cur[2]; tFill = to[0]; tStroke = to[1]; tTxt = to[2];
+    oldLabel = first ? "" : label; label = lab;
+    boolean working = s == PROG || s == INSTALLING || s == GETTING;
+    if (working && !wasWorking) shown = 0;
+    st = s;
+    if (mv != null) mv.cancel();
+    if (first || !m.anim) { morph = 1; oldLabel = ""; }
+    else {
+      morph = 0;
+      mv = Fx.tween(0, 1, 260, Fx.SOFT, new ValueAnimator.AnimatorUpdateListener() {
+        @Override public void onAnimationUpdate(ValueAnimator v) { morph = (Float) v.getAnimatedValue(); if (morph >= .999f) oldLabel = ""; invalidate(); }
+      });
+      if (wasWorking && s == OPEN) { setScaleX(1.12f); setScaleY(1.12f); animate().cancel(); animate().scaleX(1).scaleY(1).setDuration(520).setInterpolator(Fx.SOFT).start(); }
+    }
+    invalidate();
+  }
+
   void refresh() {
     if (app == null) return;
     String id = app.optString("id"); Integer p = Installer.prog.get(id); int s;
-    if (p != null) { s = p < 0 ? QUEUED : p > 100 ? INSTALLING : PROG; prog = Math.max(0, p); }
-    else if (m.upIds.contains(id)) s = UPDATE; else if (m.libIds.contains(id)) s = OPEN; else s = GET;
-    if (s != st || s == PROG) { st = s; invalidate(); }
-    int[] say = {R.string.a11y_get_app, R.string.a11y_update_app, R.string.a11y_open_app, R.string.a11y_queued_app, R.string.a11y_downloading_app, R.string.a11y_installing_app};
+    if (p != null) {
+      s = Installer.waiting(id) ? WAIT : p > 100 ? INSTALLING : Installer.size.get(id) != null ? PROG : GETTING;
+      prog = Math.max(0, p); target = p > 100 ? 1f : prog / 100f;
+    } else if (m.upIds.contains(id)) s = UPDATE; else if (m.libIds.contains(id)) s = OPEN; else s = GET;
+    if (s != st) go(s, new String[]{"Get", "Update", "Open", "Queued", "", "Installing", "Getting"}[s]);
+    invalidate();
+    if (detail != null) { String l = p == null ? null : Installer.line(id); detail.setText(l != null ? l : idle); }
+    int[] say = {R.string.a11y_get_app, R.string.a11y_update_app, R.string.a11y_open_app, R.string.a11y_queued_app, R.string.a11y_downloading_app, R.string.a11y_installing_app, R.string.a11y_getting_app};
     setContentDescription(m.getString(say[st], app.optString("name")));
   }
 
   @Override protected void onMeasure(int w, int h) { setMeasuredDimension(m.dp(88), m.dp(48)); }
 
+  @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+    int base = m.secC;
+    liquid.setShader(new android.graphics.LinearGradient(0, 0, w, 0, Fx.blend(base, m.fg, .05f), Fx.blend(base, m.fg, .17f), Shader.TileMode.CLAMP));
+    float seg = w * .55f;
+    shine.setShader(new android.graphics.LinearGradient(0, 0, seg, 0, new int[]{Fx.alpha(m.fg, 0), Fx.alpha(m.fg, .10f), Fx.alpha(m.fg, 0)}, null, Shader.TileMode.CLAMP));
+  }
+
   @Override protected void onDraw(Canvas c) {
+    long t = android.os.SystemClock.uptimeMillis(); float dt = last == 0 ? 16 : Math.min(48, t - last); last = t;
     float w = getWidth(), h = getHeight(), ph = m.dp(36), r = ph / 2f, top = (h - ph) / 2f, sw = stroke.getStrokeWidth();
-    rf.set(0, top, w, top + ph);
-    String label = ""; int fillC = 0, strokeC = 0, txtC = m.fg;
-    switch (st) {
-      case GET: label = "Get"; fillC = m.secC; break;
-      case UPDATE: label = "Update"; fillC = m.pri; txtC = m.onPri; break;
-      case OPEN: label = "Open"; strokeC = m.outline; break;
-      case QUEUED: label = "Queued"; strokeC = m.outline; txtC = m.dim; break;
-      case PROG: label = prog + "%"; strokeC = m.outline; break;
-      default: label = "Installing"; strokeC = m.outline; txtC = m.dim;
+    boolean working = st == PROG || st == INSTALLING || st == GETTING, again = morph < 1f;
+    if (working) {
+      if (!m.anim) shown = target; else shown += (target - shown) * (1f - (float) Math.exp(-dt / 120f)); // eases like liquid catching up
+      if (Math.abs(target - shown) < .002f) shown = target; else again = true;
     }
-    if (fillC != 0) { fill.setColor(fillC); c.drawRoundRect(rf, r, r, fill); }
-    if (st == PROG || st == INSTALLING) {
+    int[] col = now();
+    rf.set(0, top, w, top + ph);
+    if (Color.alpha(col[0]) > 0) { fill.setColor(col[0]); c.drawRoundRect(rf, r, r, fill); }
+    if (working) {
       c.save(); clip.reset(); clip.addRoundRect(rf, r, r, Path.Direction.CW); c.clipPath(clip);
-      fill.setColor(m.secC);
-      if (st == PROG) c.drawRect(0, rf.top, w * prog / 100f, rf.bottom, fill);
-      else {
-        float seg = w * .45f, x = -seg + ((System.currentTimeMillis() % 1100) / 1100f) * (w + seg);
-        c.drawRect(x, rf.top, x + seg, rf.bottom, fill); postInvalidateOnAnimation();
+      if (st != GETTING && shown > 0f) {
+        float x = Math.max(ph * .5f, w * shown);   // the leading edge is always a round cap
+        rb.set(-r, top, x, top + ph); c.drawRoundRect(rb, r, r, liquid);
+        fill.setColor(Fx.alpha(m.bg0, .22f)); rb.set(-r, top + m.dp(2), x - m.dp(2), top + ph * .45f); c.drawRoundRect(rb, r, r, fill); // glass sheen
+      }
+      if (m.anim && st != PROG || m.anim && prog < 100) {
+        float seg = w * .55f, x = -seg + ((t % 1500) / 1500f) * (w + seg);
+        c.save(); c.translate(x, 0); c.drawRect(0, top, seg, top + ph, shine); c.restore(); again = true;
       }
       c.restore();
     }
-    if (strokeC != 0) { rs.set(rf); rs.inset(sw / 2f, sw / 2f); stroke.setColor(strokeC); c.drawRoundRect(rs, r - sw / 2f, r - sw / 2f, stroke); }
-    txt.setColor(txtC);
-    float tx = w / 2f + (st == PROG ? m.dp(8) : 0);
-    float size = txt.getTextSize(), room = w - m.dp(st == PROG ? 40 : 14), need = txt.measureText(label);
-    if (need > room) txt.setTextSize(size * room / need); // large system fonts must still fit the pill
-    c.drawText(label, tx, rf.centerY() - (txt.ascent() + txt.descent()) / 2f, txt);
+    if (Color.alpha(col[1]) > 0) { rs.set(rf); rs.inset(sw / 2f, sw / 2f); stroke.setColor(col[1]); c.drawRoundRect(rs, r - sw / 2f, r - sw / 2f, stroke); }
+    String lab = st == PROG ? Math.round(shown * 100) + "%" : label;
+    float pulse = st == GETTING && m.anim ? .72f + .28f * (float) Math.sin(t / 260.0) : 1f;
+    float size = txt.getTextSize(), tx = w / 2f + (st == PROG || st == GETTING ? m.dp(8) : 0), room = w - m.dp(st == PROG || st == GETTING ? 40 : 14);
+    float by = (-(txt.ascent() + txt.descent())) / 2f;
+    if (morph < 1f && !oldLabel.isEmpty()) {
+      txt.setColor(Fx.alpha(col[2], 1f - Fx.clamp(morph) * 1.4f)); drawLabel(c, oldLabel, w / 2f, rf.centerY() + by - m.dp(7) * Fx.clamp(morph), room, size);
+    }
+    float inA = oldLabel.isEmpty() ? 1f : Fx.clamp(morph * 1.2f - .1f);
+    txt.setColor(Fx.alpha(col[2], inA * pulse)); drawLabel(c, lab, tx, rf.centerY() + by + (oldLabel.isEmpty() ? 0 : m.dp(7) * (1f - Fx.clamp(morph))), room, size);
     txt.setTextSize(size);
-    if (st == PROG) { int s = m.dp(14), l = (int) rf.left + m.dp(12), t = (int) (rf.centerY() - s / 2f); icStop.setBounds(l, t, l + s, t + s); icStop.draw(c); }
+    if (st == PROG || st == GETTING) { int s = m.dp(14), l = (int) rf.left + m.dp(12), tp = (int) (rf.centerY() - s / 2f); icStop.setBounds(l, tp, l + s, tp + s); icStop.draw(c); }
     if (isFocused()) { rs.set(rf); rs.inset(-m.dp(1.5f), -m.dp(1.5f)); c.drawRoundRect(rs, r, r, focus); }
+    if (again) postInvalidateOnAnimation();
+  }
+
+  private void drawLabel(Canvas c, String s, float x, float y, float room, float size) {
+    float need = txt.measureText(s);
+    txt.setTextSize(need > room ? size * room / need : size); // large system fonts must still fit the pill
+    c.drawText(s, x, y, txt); txt.setTextSize(size);
   }
 }
 
@@ -210,10 +276,32 @@ class Btn extends LinearLayout {
     tv = m.tx(label, big ? 16 : 14, 2); tv.setGravity(Gravity.CENTER);
     LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2); tp.leftMargin = 0;
     addView(tv, tp);
-    setMinimumHeight(m.dp(big ? 52 : 40));
+    setMinimumHeight(m.dp(big ? 52 : 40)); setWillNotDraw(false);
     setClickable(true); setFocusable(true);
     if (r != null) setOnClickListener(new OnClickListener() { @Override public void onClick(View v) { v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); r.run(); } });
     set(label, kind, icon);
+  }
+
+  float pShow = -1, pTo = -1; ValueAnimator pa; final Paint pp = new Paint(Paint.ANTI_ALIAS_FLAG); final Path pc = new Path(); final RectF pr = new RectF();
+  /** A soft fill that rises inside the button while working. -1 hides it. */
+  void progress(float to) {
+    if (to == pTo) return;
+    boolean was = pTo < 0; pTo = to; if (pa != null) pa.cancel();
+    if (to < 0) { pShow = -1; invalidate(); return; }
+    if (was) pShow = 0;
+    pa = Fx.tween(pShow, to, m.anim ? 450 : 0, new android.view.animation.DecelerateInterpolator(2f), new ValueAnimator.AnimatorUpdateListener() {
+      @Override public void onAnimationUpdate(ValueAnimator v) { pShow = (Float) v.getAnimatedValue(); invalidate(); }
+    });
+  }
+  @Override protected void dispatchDraw(Canvas c) {
+    if (pShow >= 0 && getWidth() > 0) {
+      float w = getWidth(), h = getHeight(), r = h / 2f;
+      pr.set(0, 0, w, h); pc.reset(); pc.addRoundRect(pr, r, r, Path.Direction.CW);
+      c.save(); c.clipPath(pc);
+      pp.setColor(Fx.alpha(m.fg, .13f)); pr.set(-r, 0, Math.max(r, w * pShow), h); c.drawRoundRect(pr, r, r, pp);
+      c.restore();
+    }
+    super.dispatchDraw(c);
   }
 
   void set(String label, int kind, int icon) {

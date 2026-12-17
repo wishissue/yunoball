@@ -44,7 +44,7 @@ final class Catalog {
       }
       for (JSONObject a : l) { seen.add(a.optString("id")); if (!a.optString("pkg").isEmpty()) seen.add(a.optString("pkg")); }
     } catch (Exception e) { cacheOf(c, u).delete(); memory.remove(u); prefs.edit().remove("etag_" + u).apply(); }
-    Heal.apply(c, out);
+    Heal.apply(c, out); Live.apply(c, out);
     return out;
   }
 
