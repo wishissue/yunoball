@@ -1,6 +1,6 @@
 # Yunoball design (0.20.0)
 
-Five themes on one native Android layout (Material 3 shapes, ripples, tonal surfaces).
+Six themes on one native Android layout (Material 3 shapes, ripples, tonal surfaces).
 All UI is code (`Main.java`, `Views.java`); the tokens live in `Main.tokens()`.
 
 ## Colour (neutral only)
@@ -33,16 +33,20 @@ Icons 27% rounded square, buttons and chips pill, cards 24-28dp, banners and sta
 ## Motion
 Same spring language as before (`Fx`): nav indicator, switch, page fade/slide, detail sheet, home reveal. "Animations" in Settings turns all of it off.
 
-## Themes
-A theme changes colours and corner shapes only (`Main.TC`, `Main.corners`). Same layout and fonts everywhere. No greetings, mascots, emoji or background animation.
+## Waves
+Waves mean work: progress edges, and the Updates card. They move only while something is happening, and stand still when "Animations" is off.
 
-| Theme | Corners |
-|---|---|
-| Mono | standard |
-| Brown | tighter |
-| Cream | crisp |
-| Green | leaf shaped |
-| Blue | soft |
+## Themes
+Six palettes (`Main.PAL`), light and dark. Mono is black and white and Clay is terracotta on paper. Cocoa, Forest, Ocean and Yellow follow one recipe: a near-neutral page, a muted accent (`pri`), and two pale companions (`secC`, `ter`). Large areas are never a saturated colour (`Main.soft`). Shapes live in `Shapes.java`:
+
+| Theme | Cards | Badges |
+|---|---|---|
+| Mono | even | circle |
+| Cocoa | neat top, round base | squircle |
+| Clay | crisp | circle |
+| Forest | leaf | leaf |
+| Ocean | high crest, flat base | drop |
+| Yellow | very round | scalloped sun |
 
 ## Mods
 Patched third-party clients are off by default and need agreement to the terms screen (the Mods switch under the repository list). They are labelled in lists and on their page, and get a Browse tile. Paid-feature cracks and piracy apps are never listed.

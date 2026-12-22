@@ -27,9 +27,9 @@ class Pop extends Dialog {
     this.m = m;
     requestWindowFeature(Window.FEATURE_NO_TITLE);
     LinearLayout card = m.box(1); this.card = card; card.setBackground(m.rr(m.dark ? m.sc : m.bg0, 28)); card.setPadding(m.dp(24), m.dp(24), m.dp(24), m.dp(18));
-    FrameLayout badge = new FrameLayout(m); badge.setBackground(m.rr(m.pri, 100));
+    FrameLayout badge = new FrameLayout(m); if (icon != 0) badge.setBackground(Shapes.badge(m.theme(), m.pri));
     ImageView ic = new ImageView(m);
-    if (icon == 0) { ic.setImageDrawable(m.smile(m.pri, m.onPri)); badge.addView(ic, new FrameLayout.LayoutParams(m.dp(52), m.dp(52), Gravity.CENTER)); }
+    if (icon == 0) { ic.setImageResource(R.drawable.ball); badge.addView(ic, new FrameLayout.LayoutParams(m.dp(52), m.dp(52), Gravity.CENTER)); }
     else { ic.setImageDrawable(m.ico(icon, m.onPri)); badge.addView(ic, new FrameLayout.LayoutParams(m.dp(26), m.dp(26), Gravity.CENTER)); }
     card.addView(badge, m.dp(52), m.dp(52));
     title = m.head(m.tx(heading, 22, 3)); title.setLineSpacing(m.dp(2), 1f); card.addView(title, m.lp(-1, -2, 0, 18, 0, 0));

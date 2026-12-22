@@ -27,8 +27,8 @@ final class Notes {
       nm(c).createNotificationChannel(new NotificationChannel(channel, c.getString(name), importance));
       b = new Notification.Builder(c, channel);
     } else b = new Notification.Builder(c).setPriority(importance >= 4 ? Notification.PRIORITY_HIGH : importance <= 2 ? Notification.PRIORITY_LOW : Notification.PRIORITY_DEFAULT);
-    int theme = Math.max(0, Math.min(Main.TC.length - 1, c.getSharedPreferences("y", 0).getInt("theme", 0)));
-    return b.setSmallIcon(R.drawable.ic_stat).setColor(Main.TC[theme][1]).setOnlyAlertOnce(true);
+    int theme = Math.max(0, Math.min(Main.PAL.length - 1, c.getSharedPreferences("y", 0).getInt("theme", 0)));
+    return b.setSmallIcon(R.drawable.ic_stat).setColor(Main.PAL[theme][0][8]).setOnlyAlertOnce(true);
   }
 
   private static PendingIntent open(Context c, int request, String extra, int value) {

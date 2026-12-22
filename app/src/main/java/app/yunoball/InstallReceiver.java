@@ -12,6 +12,6 @@ public class InstallReceiver extends BroadcastReceiver {
     String a = i.getAction();
     if (RESULT.equals(a)) Installer.result(i);
     else if (CANCEL.equals(a)) { String id = i.getStringExtra("id"); if (id != null) Installer.cancel(id); }
-    else if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)) { Updates.schedule(c); Widgets.scheduleIfAny(c); Widgets.refreshAll(c); Notes.selfUpdated(c); }
+    else if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)) { Updates.schedule(c); Widgets.scheduleIfAny(c); Widgets.refreshNow(c); Notes.selfUpdated(c); }
   }
 }

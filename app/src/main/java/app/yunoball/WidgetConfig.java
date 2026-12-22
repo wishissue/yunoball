@@ -38,14 +38,14 @@ public class WidgetConfig extends Activity {
       if (rowL == null || rowL.getChildCount() == 2) { rowL = new LinearLayout(this); rowL.setOrientation(LinearLayout.HORIZONTAL); col.addView(rowL, new LinearLayout.LayoutParams(-1, -2)); }
       LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(dp(4), dp(4), dp(4), dp(8));
       ImageView img = new ImageView(this); img.setAdjustViewBounds(true);
-      img.setImageBitmap(Art.render(this, 180, 110, Widgets.look(this, i, dark), sample));
+      img.setImageBitmap(Art.render(this, 220, 120, Widgets.look(this, i, Widgets.night(this, i)), sample));
       card.addView(img, new LinearLayout.LayoutParams(-1, -2));
       TextView nm = new TextView(this); nm.setText(Widgets.LOOKS[i]); nm.setTextSize(13); nm.setTypeface(Typeface.DEFAULT_BOLD); nm.setTextColor(fg); nm.setGravity(Gravity.CENTER); nm.setPadding(0, dp(6), 0, 0); card.addView(nm);
       cards[i] = card; mark(card, i == sel, fg);
       LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1); lp.setMargins(dp(4), dp(4), dp(4), dp(4)); rowL.addView(card, lp);
       final int pick = i, fgc = fg;
       card.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
-        getSharedPreferences("y", 0).edit().putInt("wlook", pick).apply();
+        getSharedPreferences("y", 0).edit().putInt("wlook2", pick).apply();
         for (int k = 0; k < cards.length; k++) if (cards[k] != null) mark(cards[k], k == pick, fgc);
         Widgets.refreshAll(WidgetConfig.this);
       } });

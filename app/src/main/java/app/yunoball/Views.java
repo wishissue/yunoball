@@ -136,7 +136,7 @@ class Action extends View {
   /** The grey line under the app name; shows size and speed while working, `idle` otherwise. */
   TextView detail; CharSequence idle = "";
   final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), stroke = new Paint(Paint.ANTI_ALIAS_FLAG), txt = new Paint(Paint.ANTI_ALIAS_FLAG), focus = new Paint(Paint.ANTI_ALIAS_FLAG), liquid = new Paint(Paint.ANTI_ALIAS_FLAG), shine = new Paint(Paint.ANTI_ALIAS_FLAG);
-  final RectF rf = new RectF(), rs = new RectF(), rb = new RectF(); final Path clip = new Path(); final Drawable icStop;
+  final RectF rf = new RectF(), rs = new RectF(), rb = new RectF(); final Path clip = new Path(), front = new Path(); final Drawable icStop;
   int fFill, fStroke, fTxt, tFill, tStroke, tTxt; float morph = 1, shown, target; String label = "", oldLabel = ""; ValueAnimator mv; long last;
 
   Action(Main m) {
@@ -229,9 +229,11 @@ class Action extends View {
     if (working) {
       c.save(); clip.reset(); clip.addRoundRect(rf, r, r, Path.Direction.CW); c.clipPath(clip);
       if (st != GETTING && shown > 0f) {
-        float x = Math.max(ph * .5f, w * shown);   // the leading edge is always a round cap
-        rb.set(-r, top, x, top + ph); c.drawRoundRect(rb, r, r, liquid);
-        fill.setColor(Fx.alpha(m.bg0, .22f)); rb.set(-r, top + m.dp(2), x - m.dp(2), top + ph * .45f); c.drawRoundRect(rb, r, r, fill); // glass sheen
+        float x = Math.max(ph * .25f, w * shown);
+        float amp = shown >= .999f ? 0 : m.dp(3), phase = m.anim ? (t % 900) / 900f : 0;
+        Wave.edge(front, x, top, ph, amp, phase + .5f); fill.setColor(Fx.alpha(m.fg, .08f)); c.drawPath(front, fill); // the wave behind
+        Wave.edge(front, x, top, ph, amp, phase); c.drawPath(front, liquid);
+        again |= m.anim && shown < .999f;
       }
       if (m.anim && st != PROG || m.anim && prog < 100) {
         float seg = w * .55f, x = -seg + ((t % 1500) / 1500f) * (w + seg);
@@ -282,7 +284,7 @@ class Btn extends LinearLayout {
     set(label, kind, icon);
   }
 
-  float pShow = -1, pTo = -1; ValueAnimator pa; final Paint pp = new Paint(Paint.ANTI_ALIAS_FLAG); final Path pc = new Path(); final RectF pr = new RectF();
+  float pShow = -1, pTo = -1; ValueAnimator pa; final Paint pp = new Paint(Paint.ANTI_ALIAS_FLAG); final Path pc = new Path(), front = new Path(); final RectF pr = new RectF();
   /** A soft fill that rises inside the button while working. -1 hides it. */
   void progress(float to) {
     if (to == pTo) return;
@@ -298,8 +300,10 @@ class Btn extends LinearLayout {
       float w = getWidth(), h = getHeight(), r = h / 2f;
       pr.set(0, 0, w, h); pc.reset(); pc.addRoundRect(pr, r, r, Path.Direction.CW);
       c.save(); c.clipPath(pc);
-      pp.setColor(Fx.alpha(m.fg, .13f)); pr.set(-r, 0, Math.max(r, w * pShow), h); c.drawRoundRect(pr, r, r, pp);
+      pp.setColor(Fx.alpha(m.fg, .13f));
+      Wave.edge(front, Math.max(r * .5f, w * pShow), 0, h, pShow >= .999f ? 0 : m.dp(4), m.anim ? (android.os.SystemClock.uptimeMillis() % 900) / 900f : 0); c.drawPath(front, pp);
       c.restore();
+      if (m.anim && pShow < .999f) postInvalidateOnAnimation();
     }
     super.dispatchDraw(c);
   }

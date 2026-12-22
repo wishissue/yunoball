@@ -36,39 +36,32 @@ import org.json.JSONObject;
  * It reads a small snapshot the app saves, so it never waits on the network.
  */
 final class Widgets {
-  static final String[] LOOKS = {"Dynamic", "Mono", "Ocean", "Sunset", "Forest", "Berry"};
-  static final int DYNAMIC = 0;
+  static final String[] LOOKS = {"Match app", "Dynamic", "Mono", "Cocoa", "Clay", "Forest", "Ocean", "Yellow"};
+  static final int MATCH = 0, DYNAMIC = 1, FIRST_THEME = 2;
 
   static SharedPreferences prefs(Context c) { return c.getSharedPreferences("y", 0); }
   static boolean night(Context c) { return (c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES; }
+  /** The app's own Light / Dark setting wins when the widget matches the app. */
+  static boolean night(Context c, int look) { int mode = prefs(c).getInt("mode", 0); return look == MATCH && mode != 0 ? mode == 2 : night(c); }
 
   // ---------- looks ----------
   static int lookIndex(Context c) {
-    int i = prefs(c).getInt("wlook", Build.VERSION.SDK_INT >= 31 ? DYNAMIC : 1);
-    return i == DYNAMIC && Build.VERSION.SDK_INT < 31 || i < 0 || i >= LOOKS.length ? 1 : i;
+    int i = prefs(c).getInt("wlook2", MATCH);
+    return i == DYNAMIC && Build.VERSION.SDK_INT < 31 || i < 0 || i >= LOOKS.length ? MATCH : i;
   }
-  private static Art.Look mk(int bg, int fg, int dim, int a, int onA, int b) {
-    Art.Look l = new Art.Look(); l.bg = bg; l.fg = fg; l.dim = dim; l.a = a; l.onA = onA; l.b = b; l.tile = blend(bg, fg, .07f); return l;
-  }
-  static int blend(int x, int y, float t) {
-    return Color.argb(255, Math.round(Color.red(x) + (Color.red(y) - Color.red(x)) * t), Math.round(Color.green(x) + (Color.green(y) - Color.green(x)) * t), Math.round(Color.blue(x) + (Color.blue(y) - Color.blue(x)) * t));
+  private static Art.Look mk(int bg, int tile, int fg, int dim, int a, int onA, int b) {
+    Art.Look l = new Art.Look(); l.bg = bg; l.tile = tile; l.fg = fg; l.dim = dim; l.a = a; l.onA = onA; l.b = b; return l;
   }
   static Art.Look look(Context c, int idx, boolean night) {
-    switch (idx) {
-      case 1: return night ? mk(0xFF161616, 0xFFF1F1F1, 0xFF9C9C9C, 0xFFF1F1F1, 0xFF121212, 0xFF343434) : mk(0xFFF1F1F1, 0xFF121212, 0xFF666666, 0xFF121212, 0xFFFFFFFF, 0xFFD8D8D8);
-      case 2: return night ? mk(0xFF0C1A2B, 0xFFDCE9FA, 0xFF8FA6C2, 0xFF8DB8F5, 0xFF08264A, 0xFF1F6F6A) : mk(0xFFDCEAFB, 0xFF0B2545, 0xFF4B6585, 0xFF1C5FBD, 0xFFFFFFFF, 0xFF8FD9D2);
-      case 3: return night ? mk(0xFF26120C, 0xFFFFE6D8, 0xFFC49A86, 0xFFFF9A6B, 0xFF3A1406, 0xFF8A2E4C) : mk(0xFFFFE3D1, 0xFF3A1406, 0xFF8A5A45, 0xFFD14B1C, 0xFFFFFFFF, 0xFFFFB36B);
-      case 4: return night ? mk(0xFF0F1E14, 0xFFDDEFD9, 0xFF93AD8E, 0xFF8FD694, 0xFF0B2A12, 0xFF4E6B2A) : mk(0xFFE1F0DC, 0xFF10260F, 0xFF55704F, 0xFF2E7D3A, 0xFFFFFFFF, 0xFFCFE66E);
-      case 5: return night ? mk(0xFF24101F, 0xFFFBE3F2, 0xFFC596B5, 0xFFF08AC8, 0xFF3A0B2A, 0xFF6A2A66) : mk(0xFFF9E0F0, 0xFF3A0B2A, 0xFF8A5679, 0xFFA8267A, 0xFFFFFFFF, 0xFFF5A3D2);
-      default:
-        if (Build.VERSION.SDK_INT >= 31) { // colours from the wallpaper, resolved now
-          if (night) return mk(c.getColor(android.R.color.system_neutral1_900), c.getColor(android.R.color.system_accent1_100), c.getColor(android.R.color.system_neutral2_300),
-              c.getColor(android.R.color.system_accent1_200), c.getColor(android.R.color.system_accent1_800), c.getColor(android.R.color.system_accent3_700));
-          return mk(c.getColor(android.R.color.system_accent1_100), c.getColor(android.R.color.system_accent1_900), c.getColor(android.R.color.system_neutral2_700),
-              c.getColor(android.R.color.system_accent1_600), c.getColor(android.R.color.system_accent1_0), c.getColor(android.R.color.system_accent3_200));
-        }
-        return look(c, 1, night);
+    if (idx == DYNAMIC && Build.VERSION.SDK_INT >= 31) { // colours from the wallpaper, resolved now
+      if (night) return mk(c.getColor(android.R.color.system_neutral1_900), c.getColor(android.R.color.system_neutral1_800), c.getColor(android.R.color.system_accent1_50),
+          c.getColor(android.R.color.system_neutral2_200), c.getColor(android.R.color.system_accent1_200), c.getColor(android.R.color.system_accent1_800), c.getColor(android.R.color.system_accent2_700));
+      return mk(c.getColor(android.R.color.system_accent1_50), c.getColor(android.R.color.system_neutral1_10), c.getColor(android.R.color.system_accent1_900),
+          c.getColor(android.R.color.system_neutral2_700), c.getColor(android.R.color.system_accent1_600), c.getColor(android.R.color.system_accent1_0), c.getColor(android.R.color.system_accent2_200));
     }
+    int theme = idx >= FIRST_THEME ? idx - FIRST_THEME : prefs(c).getInt("theme", 0);
+    int[] p = Main.PAL[Math.max(0, Math.min(Main.PAL.length - 1, theme))][night ? 1 : 0];
+    return mk(p[1], night ? p[3] : p[0], p[4], p[5], p[8], p[9], p[10]); // the same hand-picked colours as the app
   }
 
   // ---------- what the widget is about right now ----------
@@ -80,8 +73,8 @@ final class Widgets {
       s.frac = p > 100 ? 1f : Math.max(0, p) / 100f; s.waiting = p < 0 || Installer.size.get(run) == null && p <= 100;
       String ln = Installer.line(run); s.line = ln == null ? "" : ln; s.others = Math.max(0, Installer.prog.size() - 1); return s;
     }
-    JSONArray up = snap(c).optJSONArray("up");
-    if (up != null && up.length() > 0) {
+    JSONArray up = stillDue(c);
+    if (up.length() > 0) {
       s.kind = Art.State.UPDATES; s.count = up.length(); int n = Math.min(3, up.length()); s.names = new String[n]; s.keys = new String[n];
       for (int i = 0; i < n; i++) { JSONObject a = up.optJSONObject(i); s.names[i] = a.optString("n"); s.keys[i] = a.optString("k"); }
       return s;
@@ -110,15 +103,30 @@ final class Widgets {
   }
 
   // ---------- data the app saves ----------
-  static void save(Context c, List<JSONObject> up) {
+  private static long code(Context c, String pkg) {
+    try { android.content.pm.PackageInfo p = c.getPackageManager().getPackageInfo(pkg, 0); return Build.VERSION.SDK_INT >= 28 ? p.getLongVersionCode() : p.versionCode; }
+    catch (Exception e) { return -1; }
+  }
+  /** Saved updates that are still true now: not skipped or pinned since, and the installed copy has not changed. */
+  static JSONArray stillDue(Context c) {
+    JSONArray out = new JSONArray(), up = snap(c).optJSONArray("up"); SharedPreferences pr = prefs(c);
+    for (int i = 0; up != null && i < up.length(); i++) {
+      JSONObject a = up.optJSONObject(i); String id = a.optString("id"), v = a.optString("v");
+      if (pr.getBoolean("pin_" + id, false) || !v.isEmpty() && v.equals(pr.getString("skip_" + id, ""))) continue;
+      long now = code(c, a.optString("p")); if (now < 0 || now != a.optLong("c")) continue;
+      out.put(a);
+    }
+    return out;
+  }
+  static void save(Context c, List<JSONObject> up, Map<String, String> have) {
     try {
       JSONArray u = new JSONArray();
-      for (JSONObject a : up) { if (u.length() >= 12) break; u.put(new JSONObject().put("id", a.optString("id")).put("n", a.optString("name")).put("k", a.optString("_k"))); }
-      prefs(c).edit().putString("wsnap", new JSONObject().put("up", u).put("t", System.currentTimeMillis()).toString()).apply();
+      for (JSONObject a : up) { if (u.length() >= 50) break; u.put(new JSONObject().put("id", a.optString("id")).put("n", a.optString("name")).put("k", a.optString("_k")).put("v", a.optString("ver")).put("p", have.get(a.optString("id"))).put("c", code(c, have.get(a.optString("id"))))); }
+      prefs(c).edit().putString("wsnap2", new JSONObject().put("up", u).put("t", System.currentTimeMillis()).toString()).apply();
     } catch (Exception e) { }
     refreshAll(c);
   }
-  static JSONObject snap(Context c) { try { return new JSONObject(prefs(c).getString("wsnap", "{}")); } catch (Exception e) { return new JSONObject(); } }
+  static JSONObject snap(Context c) { try { return new JSONObject(prefs(c).getString("wsnap2", "{}")); } catch (Exception e) { return new JSONObject(); } }
 
   private static final LruCache<String, Bitmap> cache = new LruCache<>(24);
   static Bitmap icon(Context c, String key, String name, int px) {
@@ -162,7 +170,7 @@ final class Widgets {
   }
   static void push(Context c, AppWidgetManager m, int id) {
     try {
-      Art.State st = state(c); Art.Look lk = look(c, lookIndex(c), night(c)); RemoteViews rv = null;
+      Art.State st = state(c); int li = lookIndex(c); Art.Look lk = look(c, li, night(c, li)); RemoteViews rv = null;
       Bundle o = m.getAppWidgetOptions(id);
       if (Build.VERSION.SDK_INT >= 31 && o != null) {
         List<SizeF> sizes = o.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES);
@@ -180,7 +188,15 @@ final class Widgets {
       m.updateAppWidget(id, rv);
     } catch (Throwable e) { /* a widget must never take the app down */ }
   }
-  static void refreshAll(Context c) {
+  private static final java.util.concurrent.ExecutorService DRAW = Main.pool(1, new java.util.concurrent.LinkedBlockingQueue<Runnable>());
+  private static final java.util.concurrent.atomic.AtomicBoolean queued = new java.util.concurrent.atomic.AtomicBoolean();
+  /** Redraws soon, on a background thread. Several requests close together become one. */
+  static void refreshAll(Context context) {
+    if (context == null || !queued.compareAndSet(false, true)) return;
+    final Context c = context.getApplicationContext();
+    DRAW.execute(new Runnable() { public void run() { queued.set(false); refreshNow(c); } });
+  }
+  static void refreshNow(Context c) {
     try { AppWidgetManager m = AppWidgetManager.getInstance(c); for (int id : m.getAppWidgetIds(new ComponentName(c, LiveWidget.class))) push(c, m, id); } catch (Throwable e) { }
   }
 
@@ -191,7 +207,7 @@ final class Widgets {
       try {
         JSONObject s = snap(c); JSONArray up = s.optJSONArray("up"), keep = new JSONArray();
         if (up != null) for (int i = 0; i < up.length(); i++) if (!id.equals(up.optJSONObject(i).optString("id"))) keep.put(up.optJSONObject(i));
-        prefs(c).edit().putString("wsnap", s.put("up", keep).toString()).apply();
+        prefs(c).edit().putString("wsnap2", s.put("up", keep).toString()).apply();
       } catch (Exception e) { }
       refreshAll(c);
     } }.start();

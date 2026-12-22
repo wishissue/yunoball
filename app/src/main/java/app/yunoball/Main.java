@@ -1,5 +1,6 @@
 package app.yunoball;
 
+import android.content.Context;
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Intent;
@@ -141,6 +142,7 @@ public class Main extends Activity {
   final List<BaseAdapter> adapters = new ArrayList<>();
   final List<ListView> lists = new ArrayList<>();
   final Set<Action> actions = Collections.newSetFromMap(new WeakHashMap<Action, Boolean>());
+  final Set<Wave> waves = Collections.newSetFromMap(new WeakHashMap<Wave, Boolean>());
   Map<String, PackageInfo> inst = new HashMap<>();
   volatile Map<String, String> have = new HashMap<>(); // listing id -> installed package
   static final android.util.LruCache<String, Bitmap> bmps = new android.util.LruCache<String, Bitmap>((int) Math.min(48 << 20, Runtime.getRuntime().maxMemory() / 6)) {
@@ -153,7 +155,7 @@ public class Main extends Activity {
   int tab, top, bot;
   // theme tokens (Dinoy: neutral black and white, tonal surfaces)
   boolean dark, anim, tv, dataReady;
-  int bg0, sc, sch, schh, fg, dim, line, outline, pri, onPri, secC;
+  int bg0, sc, sch, schh, fg, dim, line, outline, pri, onPri, secC, ter, onTer;
   Typeface tfR, tfM, tfB, tfX, tfD;
   String cat = "All", query = ""; JSONObject sel;
   LinearLayout dyn, statusBox, body, upHead, libHead, chipRow; HorizontalScrollView chipScroll;
@@ -165,51 +167,42 @@ public class Main extends Activity {
   int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + .5f); }
   int dur(int ms) { return anim ? ms : 0; }
 
-  static final String[] TN = {"Mono", "Brown", "Cream", "Green", "Blue"};
-  /** light background, light primary, dark background, dark primary */
-  static final int[][] TC = {{0xFFFFFFFF, 0xFF0D0D0D, 0xFF000000, 0xFFF2F2F2}, {0xFFF4ECE4, 0xFF6B4430, 0xFF17110D, 0xFFD9A67E},
-      {0xFFFAF9F5, 0xFFC15F3C, 0xFF1F1E1D, 0xFFD97757}, {0xFFF1F6F0, 0xFF2F6B45, 0xFF0C130E, 0xFF8FD0A3}, {0xFFF0F4FA, 0xFF2456A6, 0xFF0B1019, 0xFF9BC0F5}};
+  static final String[] TN = {"Mono", "Cocoa", "Clay", "Forest", "Ocean", "Yellow"};
+  /** {light, dark} per theme: bg0, sc, sch, schh, fg, dim, line, outline, pri, onPri, secC, ter, onTer. Each one is picked by hand. */
+  static final int[][][] PAL = {
+      {{0xFFFFFFFF, 0xFFF4F4F4, 0xFFEDEDED, 0xFFE5E5E5, 0xFF0D0D0D, 0xFF5F5F5F, 0xFFE6E6E6, 0xFFC4C4C4, 0xFF0D0D0D, 0xFFFFFFFF, 0xFFE3E3E3, 0xFF0D0D0D, 0xFFFFFFFF},
+       {0xFF000000, 0xFF141414, 0xFF1C1C1C, 0xFF262626, 0xFFF2F2F2, 0xFFA0A0A0, 0xFF262626, 0xFF4A4A4A, 0xFFF2F2F2, 0xFF0A0A0A, 0xFF333333, 0xFFF2F2F2, 0xFF0A0A0A}},
+      {{0xFFFCFAF9, 0xFFF4F1EF, 0xFFEEEAE8, 0xFFE7E2DF, 0xFF201C1A, 0xFF655D59, 0xFFE9E4E1, 0xFFCCC4C0, 0xFF7B5E52, 0xFFFFFFFF, 0xFFEFE2DB, 0xFFDCE5D3, 0xFF2C3A25},
+       {0xFF141211, 0xFF1E1B1A, 0xFF252220, 0xFF302C29, 0xFFEDE7E4, 0xFFADA39E, 0xFF2D2927, 0xFF4D4743, 0xFFD9B9AB, 0xFF3B2A22, 0xFF453631, 0xFF3B4634, 0xFFD8E6CC}},
+      {{0xFFFAF9F5, 0xFFF0EEE6, 0xFFE9E6DB, 0xFFE0DCCF, 0xFF1F1E1D, 0xFF66635C, 0xFFE5E1D5, 0xFFCBC6B8, 0xFFB4532F, 0xFFFFFFFF, 0xFFF6DDD1, 0xFFB4532F, 0xFFFFFFFF},
+       {0xFF1F1E1D, 0xFF2A2927, 0xFF32312E, 0xFF3D3B37, 0xFFF0EEE6, 0xFFB0ADA3, 0xFF3A3834, 0xFF55524B, 0xFFE58A6A, 0xFF3A1509, 0xFF55342A, 0xFFE58A6A, 0xFF3A1509}},
+      {{0xFFF9FAF7, 0xFFF0F2EC, 0xFFEAEDE6, 0xFFE2E6DD, 0xFF1B1D19, 0xFF5C6158, 0xFFE4E7DF, 0xFFC4C9BD, 0xFF4C6B4F, 0xFFFFFFFF, 0xFFDEE8D8, 0xFFF0E4C8, 0xFF3F3417},
+       {0xFF121411, 0xFF1B1E19, 0xFF222520, 0xFF2C3029, 0xFFE4E6DF, 0xFFA5AA9F, 0xFF292D26, 0xFF464C41, 0xFFA9C9A6, 0xFF16301A, 0xFF31402F, 0xFF4A422A, 0xFFEFE2BC}},
+      {{0xFFFAFAFC, 0xFFF1F2F5, 0xFFEBECF0, 0xFFE3E5EA, 0xFF1A1C1F, 0xFF5B5F66, 0xFFE5E6EB, 0xFFC4C7CF, 0xFF49648C, 0xFFFFFFFF, 0xFFDFE5F0, 0xFFF4E2D6, 0xFF4A2E1E},
+       {0xFF121316, 0xFF1B1C20, 0xFF222327, 0xFF2C2E33, 0xFFE4E4E8, 0xFFA6A8AF, 0xFF292B30, 0xFF464950, 0xFFAFC3E3, 0xFF18304F, 0xFF333C4D, 0xFF4D3D32, 0xFFF5DECF}},
+      {{0xFFFDFBF5, 0xFFF5F2E9, 0xFFEFECE1, 0xFFE8E4D7, 0xFF1E1C16, 0xFF625E52, 0xFFE9E5D8, 0xFFCAC5B3, 0xFF756222, 0xFFFFFFFF, 0xFFF3E8BF, 0xFFDAE7E0, 0xFF1F3A31},
+       {0xFF14130F, 0xFF1D1C17, 0xFF24231D, 0xFF2F2D26, 0xFFEAE6DA, 0xFFACA797, 0xFF2C2A23, 0xFF4A473C, 0xFFD8C47C, 0xFF352C00, 0xFF453E22, 0xFF2D433B, 0xFFCFE6DC}},
+  };
   static int mix(int a, int b, float k) { return Color.rgb((int) (Color.red(a) + (Color.red(b) - Color.red(a)) * k), (int) (Color.green(a) + (Color.green(b) - Color.green(a)) * k), (int) (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * k)); }
-  /** The smiling ball, in the theme's colours. */
-  android.graphics.drawable.Drawable smile(int ball, int face) {
-    android.graphics.drawable.Drawable b = getDrawable(R.drawable.logo).mutate(), f = getDrawable(R.drawable.face).mutate();
-    b.setTint(ball); f.setTint(face);
-    return new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{b, f});
-  }
-  int theme() { return Math.max(0, Math.min(TC.length - 1, prefs.getInt("theme", 0))); }
-  /** How round each theme likes its corners: paper is crisp, the ocean is soft. */
-  static final float[] ROUND = {1f, .8f, .5f, 1f, 1.2f};
-  void corners(GradientDrawable g, float r) {
+  int theme() { return Math.max(0, Math.min(PAL.length - 1, prefs.getInt("theme", 0))); }
+  void corners(GradientDrawable g, float r) { shape(g, theme(), r); }
+  void shape(GradientDrawable g, int t, float r) {
     if (r >= 100) { g.setCornerRadius(dp(r)); return; } // pills stay pills
-    int t = theme();
-    if (t == 3 && r >= 16) { float a = dp(r * 1.3f), b = dp(r * .4f); g.setCornerRadii(new float[]{a, a, b, b, a, a, b, b}); } // leaf shaped
-    else g.setCornerRadius(dp(r * ROUND[t]));
+    float[] q = Shapes.radii(t, r); for (int i = 0; i < q.length; i++) q[i] = dp(q[i]);
+    g.setCornerRadii(q);
   }
+  /** Mono and Clay keep their solid accent blocks; the other themes use quiet containers. */
+  boolean soft() { int t = theme(); return t != 0 && t != 2; }
   void tokens(boolean d) {
-    mono(d); int t = theme(); if (t == 0) return;
-    bg0 = TC[t][d ? 2 : 0]; pri = TC[t][d ? 3 : 1]; onPri = d ? bg0 : 0xFFFFFFFF;
-    int ink = mix(pri, d ? 0xFFFFFFFF : 0xFF000000, .82f);
-    fg = ink; dim = mix(bg0, ink, .65f); sc = mix(bg0, pri, .07f); sch = mix(bg0, pri, .11f); schh = mix(bg0, pri, .16f);
-    line = mix(bg0, pri, .16f); outline = mix(bg0, pri, .34f); secC = mix(bg0, pri, .22f);
-    if (t == 2) { // paper: warm neutral sheets and near-black ink, with terracotta only as the accent
-      fg = d ? 0xFFF0EEE6 : 0xFF1F1E1D; dim = d ? 0xFFB0ADA3 : 0xFF66635C;
-      sc = d ? 0xFF2A2927 : 0xFFF0EEE6; sch = d ? 0xFF32312E : 0xFFE9E6DB; schh = d ? 0xFF3D3B37 : 0xFFE0DCCF;
-      line = d ? 0xFF3A3834 : 0xFFE5E1D5; outline = d ? 0xFF55524B : 0xFFCBC6B8;
-    }
+    dark = d; int[] c = PAL[theme()][d ? 1 : 0];
+    bg0 = c[0]; sc = c[1]; sch = c[2]; schh = c[3]; fg = c[4]; dim = c[5]; line = c[6]; outline = c[7]; pri = c[8]; onPri = c[9]; secC = c[10]; ter = c[11]; onTer = c[12];
   }
-  void mono(boolean d) {
-    dark = d;
-    if (d) {
-      bg0 = 0xFF000000; sc = 0xFF141414; sch = 0xFF1C1C1C; schh = 0xFF262626;
-      fg = 0xFFF2F2F2; dim = 0xFFA0A0A0; line = 0xFF262626; outline = 0xFF4A4A4A;
-      pri = 0xFFF2F2F2; onPri = 0xFF0A0A0A; secC = 0xFF333333;
-    } else {
-      bg0 = 0xFFFFFFFF; sc = 0xFFF4F4F4; sch = 0xFFEDEDED; schh = 0xFFE5E5E5;
-      fg = 0xFF0D0D0D; dim = 0xFF5F5F5F; line = 0xFFE6E6E6; outline = 0xFFC4C4C4;
-      pri = 0xFF0D0D0D; onPri = 0xFFFFFFFF; secC = 0xFFE3E3E3;
-    }
+  private static final Map<String, Typeface> FONTS = new HashMap<>();
+  Typeface font(String f, Typeface fallback) {
+    Typeface t = FONTS.get(f);
+    if (t == null) try { FONTS.put(f, t = Typeface.createFromAsset(getAssets(), "fonts/" + f)); } catch (Exception e) { return fallback; }
+    return t;
   }
-  Typeface font(String f, Typeface fallback) { try { return Typeface.createFromAsset(getAssets(), "fonts/" + f); } catch (Exception e) { return fallback; } }
 
   GradientDrawable rr(int c, float r) { GradientDrawable g = new GradientDrawable(); g.setColor(c); corners(g, r); return g; }
   Drawable ripple(Drawable content, float r, int rc) {
@@ -411,8 +404,7 @@ public class Main extends Activity {
     tfB = font("jakarta-bold.ttf", Typeface.create("sans-serif", Typeface.BOLD));
     tfX = font("jakarta-extrabold.ttf", tfB);
     tfD = font("bagel.ttf", tfX);
-    int ui = prefs.getInt("ui", 0); // 0 auto, 1 mobile, 2 TV
-    tv = ui == 2 || (ui == 0 && getPackageManager().hasSystemFeature("android.software.leanback")); if (tv) cat = "TV";
+    tv = tvMode(this, prefs); if (tv) cat = "TV";
     getWindow().setBackgroundDrawable(new ColorDrawable(bg0)); getWindow().setStatusBarColor(0); getWindow().setNavigationBarColor(0);
     getWindow().getDecorView().setSystemUiVisibility(1792 | (dark ? 0 : (8192 | 16)));
     if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false); // so the keyboard height reaches us
@@ -774,13 +766,14 @@ public class Main extends Activity {
   /** Home: greeting, updates banner, featured carousel, browse tiles, shelves. */
   void homeSections() {
     if (upList.size() > 0) {
-      LinearLayout c = box(0); c.setGravity(Gravity.CENTER_VERTICAL); c.setBackground(surf(pri, 28)); c.setPadding(dp(22), dp(18), dp(16), dp(18));
-      c.addView(tx(upList.size() + "", 44, 4, onPri));
+      boolean soft = soft(); int ink = soft ? fg : onPri;
+      LinearLayout c = box(0); c.setGravity(Gravity.CENTER_VERTICAL); c.setBackground(surf(soft ? secC : pri, 28)); c.setPadding(dp(22), dp(18), dp(16), dp(18));
+      c.addView(tx(upList.size() + "", 44, 4, ink));
       LinearLayout utx = box(1);
-      utx.addView(tx(upList.size() == 1 ? "update" : "updates", 16, 2, onPri));
-      utx.addView(tx("ready to install", 13, 1, Fx.alpha(onPri, .7f)), lp(-2, -2, 0, 2, 0, 0));
+      utx.addView(tx(upList.size() == 1 ? "update" : "updates", 16, 2, ink));
+      utx.addView(tx("ready to install", 13, 1, Fx.alpha(ink, .75f)), lp(-2, -2, 0, 2, 0, 0));
       c.addView(utx, lp(0, -2, 16, 0, 8, 0)); ((LinearLayout.LayoutParams) utx.getLayoutParams()).weight = 1;
-      c.addView(new Btn(this, "Update all", Btn.INV, 0, false, new Runnable() { public void run() { updateAll(); } }));
+      c.addView(new Btn(this, "Update all", soft ? Btn.FILLED : Btn.INV, 0, false, new Runnable() { public void run() { updateAll(); } }));
       tap(c, new Runnable() { public void run() { showTab(1, true); } }); lift(c);
       body.addView(c, lp(-1, -2, 16, 18, 16, 0));
     }
@@ -816,8 +809,9 @@ public class Main extends Activity {
             if (i + j >= shownCats) { r.addView(new View(this), lp(0, 1, 4, 0, 4, 0)); ((LinearLayout.LayoutParams) r.getChildAt(r.getChildCount() - 1).getLayoutParams()).weight = 1; continue; }
             final String c = tiles.get(i + j);
             LinearLayout t = box(0); t.setGravity(Gravity.CENTER_VERTICAL); t.setPadding(dp(10), dp(12), dp(8), dp(12)); t.setBackground(surf(sc, 24));
-            FrameLayout badge = new FrameLayout(this); badge.setBackground(rr(bg0, 100));
-            badge.addView(iconView(catIcon(c), fg), new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+            boolean warm = (i / 2 + j) % 2 == 1; // two quiet hues in a checker, so no single colour takes over
+            FrameLayout badge = new FrameLayout(this); badge.setBackground(Shapes.badge(theme(), !soft() ? bg0 : warm ? ter : secC));
+            badge.addView(iconView(catIcon(c), soft() && warm ? onTer : fg), new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
             t.addView(badge, dp(40), dp(40));
             TextView nm = fit(c, 15, 2, fg, 11);
             t.addView(nm, lp(0, -2, 10, 0, 0, 0)); ((LinearLayout.LayoutParams) nm.getLayoutParams()).weight = 1;
@@ -933,18 +927,20 @@ public class Main extends Activity {
     upHead.addView(pageTitle("Updates", null, iconBtn(R.drawable.ic_refresh, 0, "Check for updates", new Runnable() { public void run() { load(true); } })));
     LinearLayout c = box(1); c.setPadding(dp(24), dp(22), dp(24), dp(22));
     if (n > 0) {
-      c.setBackground(rr(pri, 32));
-      c.addView(tx("Available", 13, 2, Fx.alpha(onPri, .7f)));
-      c.addView(tx(n + "", 64, 4, onPri), lp(-2, -2, 0, 6, 0, 0));
-      c.addView(tx(n == 1 ? "app is ready to update" : "apps are ready to update", 15, 1, onPri), lp(-2, -2, 0, 6, 0, 0));
-      if (t != 0) c.addView(tx("Checked " + ago(t), 13, 1, Fx.alpha(onPri, .65f)), lp(-2, -2, 0, 4, 0, 0));
+      boolean soft = soft(); int ink = soft ? fg : onPri;
+      c.setBackground(rr(soft ? secC : pri, 32));
+      c.addView(tx("Available", 13, 2, Fx.alpha(ink, .75f)));
+      c.addView(tx(n + "", 64, 4, ink), lp(-2, -2, 0, 6, 0, 0));
+      c.addView(tx(n == 1 ? "app is ready to update" : "apps are ready to update", 15, 1, ink), lp(-2, -2, 0, 6, 0, 0));
+      if (t != 0) c.addView(tx("Checked " + ago(t), 13, 1, Fx.alpha(ink, .75f)), lp(-2, -2, 0, 4, 0, 0));
       Wrap b = new Wrap(this, dp(10), dp(10));
-      b.addView(new Btn(this, "Update all", Btn.INV, R.drawable.ic_download, true, new Runnable() { public void run() { updateAll(); } }));
-      b.addView(new Btn(this, "Check again", Btn.INV_TONAL, 0, true, new Runnable() { public void run() { load(true); } }));
-      c.addView(b, lp(-2, -2, 0, 22, 0, 0));
+      b.addView(new Btn(this, "Update all", soft ? Btn.FILLED : Btn.INV, R.drawable.ic_download, true, new Runnable() { public void run() { updateAll(); } }));
+      b.addView(new Btn(this, "Check again", soft ? Btn.OUTLINE : Btn.INV_TONAL, 0, true, new Runnable() { public void run() { load(true); } }));
+      c.addView(updatesWave(soft ? pri : onPri), lp(-1, dp(28), 0, 18, 0, 0));
+      c.addView(b, lp(-2, -2, 0, 14, 0, 0));
     } else {
       c.setBackground(rr(sc, 32));
-      FrameLayout ck = new FrameLayout(this); ck.setBackground(rr(pri, 100)); ck.addView(iconView(R.drawable.ic_check, onPri), new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
+      FrameLayout ck = new FrameLayout(this); ck.setBackground(Shapes.badge(theme(), ter)); ck.addView(iconView(R.drawable.ic_check, onTer), new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
       c.addView(ck, dp(52), dp(52));
       c.addView(tx("You're all caught up", 22, 3), lp(-2, -2, 0, 18, 0, 0));
       c.addView(dimTx(t != 0 ? "Checked " + ago(t) + ". Everything you installed is current." : "Everything you installed is current.", 14, 1), lp(-2, -2, 0, 6, 0, 0));
@@ -953,6 +949,13 @@ public class Main extends Activity {
     upHead.addView(c, lp(-1, -2, 16, 8, 16, 0));
     if (n > 0) section(upHead, "Ready to update", null, null);
     else upHead.addView(gap(8));
+  }
+  /** A calm waveform at rest; while something downloads it moves, and its solid part is how far along it is. */
+  Wave updatesWave(int color) {
+    return new Wave(this, color, new Wave.Source() { public float fraction() {
+      String id = Installer.runningId(); Integer p = id == null ? null : Installer.prog.get(id);
+      return p == null ? Wave.REST : p < 0 || p > 100 || Installer.size.get(id) == null ? Wave.BUSY : p / 100f;
+    } });
   }
   String ago(long t) { long m = (System.currentTimeMillis() - t) / 60000; return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? (m / 60) + " h ago" : (m / 1440) + " d ago"; }
 
@@ -1013,7 +1016,7 @@ public class Main extends Activity {
 
     // identity card
     LinearLayout id = box(0); id.setGravity(Gravity.CENTER_VERTICAL); id.setBackground(surf(sc, 28)); id.setPadding(dp(18), dp(16), dp(18), dp(16));
-    ImageView logo = new ImageView(this); logo.setImageDrawable(smile(pri, onPri)); logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+    ImageView logo = new ImageView(this); logo.setImageResource(R.drawable.ball); logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
     id.addView(logo, dp(52), dp(52));
     LinearLayout idc = box(1);
     idc.addView(tx("Yunoball", 20, 3)); idc.addView(dimTx("By Wishissue  ·  v" + buildInfo(), 13, 1), lp(-2, -2, 0, 3, 0, 0));
@@ -1024,14 +1027,26 @@ public class Main extends Activity {
     LinearLayout g = grp(c, getString(R.string.group_appearance));
     row(g, R.drawable.ic_contrast, getString(R.string.set_theme), null, null, null, null);
     LinearLayout segBox = box(0); segBox.setPadding(dp(16), dp(0), dp(16), dp(16));
-    LinearLayout sw = box(0); sw.setPadding(dp(12), dp(4), dp(12), dp(12));
-    for (int i = 0; i < TN.length; i++) {
-      final int t = i; LinearLayout one = box(1); one.setGravity(Gravity.CENTER_HORIZONTAL); one.setPadding(0, dp(8), 0, dp(8));
-      GradientDrawable dot = rr(TC[i][dark ? 3 : 1], 100); if (theme() == i) dot.setStroke(dp(4), mix(bg0, fg, .35f));
-      View v = new View(this); v.setBackground(dot); one.addView(v, dp(40), dp(40));
-      one.addView(tx(TN[i], 12, theme() == i ? 3 : 1), lp(-2, -2, 0, 6, 0, 0));
-      one.setContentDescription(TN[i] + " theme"); tap(one, new Runnable() { public void run() { prefs.edit().putInt("theme", t).apply(); recreate(); } });
-      sw.addView(one, new LinearLayout.LayoutParams(0, -2, 1));
+    LinearLayout sw = box(1); sw.setPadding(dp(10), dp(0), dp(10), dp(8));
+    LinearLayout line3 = null;
+    final int[] order = {0, 5, 1, 2, 3, 4};
+    for (int n = 0; n < order.length; n++) {
+      final int i = order[n], t = i; if (n % 3 == 0) { line3 = box(0); sw.addView(line3, new LinearLayout.LayoutParams(-1, -2)); }
+      int[] p = PAL[i][dark ? 1 : 0]; boolean on = theme() == i;
+      LinearLayout one = box(1); one.setGravity(Gravity.CENTER_HORIZONTAL); one.setPadding(dp(6), dp(6), dp(6), dp(6));
+      LinearLayout mini = box(1); mini.setPadding(dp(10), dp(10), dp(10), dp(10));
+      GradientDrawable face = rr(p[0], 18); shape(face, i, 20); face.setStroke(dp(on ? 3 : 1), on ? fg : outline); mini.setBackground(face);
+      View bar = new View(this); bar.setBackground(rr(p[4], 100)); mini.addView(bar, dp(34), dp(6));
+      View card = new View(this); GradientDrawable cg = rr(p[2], 8); shape(cg, i, 16); card.setBackground(cg); mini.addView(card, lp(-1, dp(22), 0, 8, 0, 0));
+      LinearLayout dots = box(0); dots.setGravity(Gravity.CENTER_VERTICAL);
+      View pill = new View(this); pill.setBackground(rr(p[8], 100)); dots.addView(pill, lp(dp(32), dp(14), 0, 0, 0, 0));
+      View two = new View(this); two.setBackground(Shapes.badge(i, p[10])); dots.addView(two, lp(dp(14), dp(14), 5, 0, 0, 0));
+      View three = new View(this); three.setBackground(Shapes.badge(i, p[11])); dots.addView(three, lp(dp(14), dp(14), 4, 0, 0, 0));
+      mini.addView(dots, lp(-2, -2, 0, 8, 0, 0));
+      one.addView(mini, new LinearLayout.LayoutParams(-1, -2));
+      one.addView(tx(TN[i], 12, on ? 3 : 1), lp(-2, -2, 0, 6, 0, 0));
+      one.setContentDescription(TN[i] + " theme" + (on ? ", selected" : "")); tap(one, new Runnable() { public void run() { prefs.edit().putInt("theme", t).apply(); recreate(); } });
+      line3.addView(one, new LinearLayout.LayoutParams(0, -2, 1));
     }
     g.addView(sw);
     segBox.addView(new Seg(this, new String[]{getString(R.string.mode_system), getString(R.string.mode_light), getString(R.string.mode_dark)}, prefs.getInt("mode", 0), new Seg.Pick() { public void on(int i) { prefs.edit().putInt("mode", i).apply(); recreate(); } }), new LinearLayout.LayoutParams(-1, -2));
@@ -1087,7 +1102,7 @@ public class Main extends Activity {
       cx += Math.cos(r) * k; cy += Math.sin(r) * k; w += k;
     }
     if (w < 8) return sch;
-    h[0] = (float) ((Math.toDegrees(Math.atan2(cy, cx)) + 360) % 360); h[1] = dark ? .48f : .2f; h[2] = dark ? .26f : .97f;
+    h[0] = (float) ((Math.toDegrees(Math.atan2(cy, cx)) + 360) % 360); h[1] = dark ? .3f : .14f; h[2] = dark ? .24f : .97f;
     return Color.HSVToColor(h);
   }
 
@@ -1247,7 +1262,7 @@ public class Main extends Activity {
   void secretShow() {
     if (secret != null) return;
     secret = new FrameLayout(this); secret.setBackgroundColor(0xFF000000); secret.setAlpha(0); secret.setClickable(true);
-    ImageView f = new ImageView(this); f.setImageDrawable(smile(TC[theme()][3], TC[theme()][2])); secret.addView(f, new FrameLayout.LayoutParams(dp(240), dp(240), Gravity.CENTER));
+    ImageView f = new ImageView(this); f.setImageDrawable(getDrawable(R.drawable.ball)); secret.addView(f, new FrameLayout.LayoutParams(dp(240), dp(240), Gravity.CENTER));
     final TextView t = tx("still here.", 16, 0, 0xCCFFFFFF); t.setAlpha(0); t.setLetterSpacing(.2f);
     FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER); p.topMargin = dp(210); secret.addView(t, p);
     secret.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { closeSecret(); } });
@@ -1466,7 +1481,7 @@ public class Main extends Activity {
     for (Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
       String k = e.getKey(); Object v = e.getValue();
       if (v instanceof Boolean && (has(BOOL_KEYS, k) || k.startsWith("pin_"))) o.put(k, v);
-      else if (v instanceof Integer && (k.equals("theme") || k.equals("mode") || k.equals("sort") || k.equals("ui") || k.equals("wlook"))) o.put(k, v);
+      else if (v instanceof Integer && (k.equals("theme") || k.equals("mode") || k.equals("sort") || k.equals("ui") || k.equals("wlook2"))) o.put(k, v);
       else if (v instanceof String && k.startsWith("skip_")) o.put(k, v);
       else if (v instanceof Set && has(SET_KEYS, k)) o.put(k, new JSONArray((Set<?>) v));
     }
@@ -1505,8 +1520,8 @@ public class Main extends Activity {
       if (v instanceof Boolean && (has(BOOL_KEYS, k) || k.startsWith("pin_"))) ed.putBoolean(k, (Boolean) v);
       else if (v instanceof Integer) {
         int n = (Integer) v;
-        if ((k.equals("ui") && n >= 0 && n <= 2) || (k.equals("wlook") && n >= 0 && n < Widgets.LOOKS.length)) ed.putInt(k, n);
-        if (k.equals("theme") && n >= 0 && n < TC.length) ed.putInt(k, n); else if (k.equals("mode") && n >= 0 && n <= 2) ed.putInt(k, n); else if (k.equals("sort") && n >= 0 && n <= 3) ed.putInt(k, n);
+        if ((k.equals("ui") && n >= 0 && n <= 2) || (k.equals("wlook2") && n >= 0 && n < Widgets.LOOKS.length)) ed.putInt(k, n);
+        if (k.equals("theme") && n >= 0 && n < PAL.length) ed.putInt(k, n); else if (k.equals("mode") && n >= 0 && n <= 2) ed.putInt(k, n); else if (k.equals("sort") && n >= 0 && n <= 3) ed.putInt(k, n);
       }
       else if (v instanceof String && k.startsWith("skip_") && ((String) v).length() < 200) ed.putString(k, (String) v);
       else if (v instanceof JSONArray && has(SET_KEYS, k)) {
@@ -1646,7 +1661,11 @@ public class Main extends Activity {
 
   // ---------- data ----------
   /** Mobile mode lists phone apps, TV mode lists TV apps. The two never mix. */
-  List<JSONObject> fit(List<JSONObject> in) { List<JSONObject> o = new ArrayList<>(); for (JSONObject a : in) if (a.optBoolean("tv") == tv) o.add(a); return o; }
+  List<JSONObject> fit(List<JSONObject> in) { return fit(in, tv); }
+  static List<JSONObject> fit(List<JSONObject> in, boolean tv) { List<JSONObject> o = new ArrayList<>(); for (JSONObject a : in) if (a.optBoolean("tv") == tv) o.add(a); return o; }
+  /** The side-by-side test copy: a release APK would install the real app, not replace this one. */
+  static boolean testBuild(Context c) { return c.getPackageName().endsWith(".test"); }
+  static boolean tvMode(Context c, SharedPreferences prefs) { int ui = prefs.getInt("ui", 0); return ui == 2 || ui == 0 && c.getPackageManager().hasSystemFeature("android.software.leanback"); }
   void show(final List<JSONObject> every, final boolean manual) {
     ui.post(new Runnable() {
       public void run() {
@@ -1917,8 +1936,8 @@ public class Main extends Activity {
             if (!sig.equals(libSig)) { libSig = sig; filter(); dynamic(); upHeader(); libHeader(); }
             refreshDetail(); openPending();
             final List<JSONObject> ups = new ArrayList<>(up);
-            bg.execute(new Runnable() { public void run() { Widgets.save(Main.this, ups); } }); // the widget learns what the app just learned
-            if (updateAllWanted) { updateAllWanted = false; updateAll(); }
+            bg.execute(new Runnable() { public void run() { Widgets.save(Main.this, ups, found); } }); // the widget learns what the app just learned
+            if (updateAllWanted) { updateAllWanted = false; updateAll(true); }
           }
         });
       }
@@ -1926,10 +1945,11 @@ public class Main extends Activity {
   }
 
   // ---------- installing (the work itself is in Installer) ----------
-  void updateAll() {
+  void updateAll() { updateAll(false); }
+  void updateAll(boolean alwaysAsk) {
     if (upList.isEmpty()) { toast("Nothing to update."); return; }
     if (!canInstall()) { permissionDialog("*", "your updates"); return; }
-    if (!prefs.getBoolean("askinstall", true)) { updateAllNow(); return; }
+    if (!alwaysAsk && !prefs.getBoolean("askinstall", true)) { updateAllNow(); return; }
     Pop ask = new Pop(this, R.drawable.ic_updates, "Update " + upList.size() + (upList.size() == 1 ? " app?" : " apps?"), "One at a time. You can cancel any of them.");
     for (JSONObject a : upList) ask.body.addView(dimTx("•  " + a.optString("name") + (a.optString("ver").isEmpty() ? "" : "  →  " + a.optString("ver")), 14, 1), lp(-1, -2, 0, 10, 0, 0));
     ask.button("Update all", new Runnable() { public void run() { updateAllNow(); } }).button("Cancel", null).open();
@@ -1956,7 +1976,7 @@ public class Main extends Activity {
     final String pkg = Installer.conflict; if (pkg == null || conflictPop != null && conflictPop.isShowing()) return;
     Installer.conflict = null;
     conflictPop = new Pop(this, R.drawable.ic_info, "Can't replace the installed copy", "Android says the installed app was signed by someone else, or is newer than this download. To switch to this one, uninstall the current copy first. Its data will be removed.");
-    if (!pkg.isEmpty()) conflictPop.button("Uninstall it", new Runnable() { public void run() { try { startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg))); } catch (Exception e) { toast("Can't uninstall from here."); } } });
+    if (!pkg.isEmpty()) conflictPop.button("Uninstall it", new Runnable() { public void run() { uninstallPage(pkg); } });
     conflictPop.button("Keep it", null).open();
   }
   Pop signerPop;
@@ -1969,7 +1989,7 @@ public class Main extends Activity {
         getString(R.string.signer_body, name) + (w[2].equals("skipped") ? "\n\n" + getString(R.string.signer_skipped) : ""));
     signerPop.button(getString(R.string.cancel), null);
     if (!w[2].equals("self")) signerPop.button(getString(R.string.signer_uninstall), new Runnable() { public void run() {
-      try { startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg))); } catch (Exception e) { toast("Can't uninstall from here."); } } });
+      uninstallPage(pkg); } });
     signerPop.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() { public void onDismiss(android.content.DialogInterface d) {
       ui.post(new Runnable() { public void run() { showSigner(); } }); } });
     signerPop.open();
@@ -1978,7 +1998,6 @@ public class Main extends Activity {
   @Override protected void onNewIntent(Intent i) {
     int want = i.getIntExtra("tab", -1);
     if (want >= 0 && want < 4) { if (sel != null) closeDetail(); showTab(want, true); i.removeExtra("tab"); }
-    int wt = i.getIntExtra("tab", -1); if (wt >= 0 && wt < 4) { i.removeExtra("tab"); showTab(wt, false); }
     wantUpdateAll(i); wantOpen(i); sharedLink(i); wantSearch(i);
   }
   /** The Search launcher shortcut: the Store tab with the keyboard up. */
@@ -2021,7 +2040,7 @@ public class Main extends Activity {
   }
   void tick(boolean force) {
     long t = System.currentTimeMillis(); if (!force && t - lastTick < 200) return; lastTick = t;
-    ui.post(new Runnable() { public void run() { Main m = current; if (m == null) return; for (Action b : new ArrayList<>(m.actions)) b.refresh(); m.refreshDetail(); } });
+    ui.post(new Runnable() { public void run() { Main m = current; if (m == null) return; for (Action b : new ArrayList<>(m.actions)) b.refresh(); for (Wave w : new ArrayList<>(m.waves)) w.invalidate(); m.refreshDetail(); } });
   }
   /** Installers kept after a cancelled or failed install, and half-finished downloads. */
   long downloadsSize() { long n = 0; File[] g = getCacheDir().listFiles(); if (g != null) for (File x : g) if (leftover(x.getName())) n += x.length(); return n; }
@@ -2039,6 +2058,7 @@ public class Main extends Activity {
   }
   // ---------- Yunoball's own updates ----------
   void selfUpdate(final boolean manual) {
+    if (testBuild(this)) { if (manual) toast("Test builds don't update themselves."); return; }
     if (!manual && (!prefs.getBoolean("autocheck", true) || Installer.busy() || System.currentTimeMillis() - prefs.getLong("selfchk", 0) < 60000L)) return; // every time the app comes to the front, at most once a minute
     if (Installer.prog.containsKey("self")) return;
     prefs.edit().putLong("selfchk", System.currentTimeMillis()).apply();
@@ -2080,16 +2100,16 @@ public class Main extends Activity {
     if (Installer.prog.containsKey("self")) return;
     Installer.self(url, sha, ver);
     final Pop box = new Pop(this, R.drawable.ic_download, "Updating Yunoball", "Waiting to download…");
-    final FrameLayout bar = new FrameLayout(this); bar.setBackground(rr(schh, 100));
-    final View fill = new View(this); fill.setBackground(rr(pri, 100)); fill.setPivotX(0); fill.setScaleX(0); bar.addView(fill, -1, -1);
-    box.body.addView(bar, lp(-1, dp(8), 0, 20, 0, 0));
+    box.body.addView(new Wave(this, pri, new Wave.Source() { public float fraction() {
+      Integer p = Installer.prog.get("self");
+      return p == null ? Wave.REST : p < 0 || p > 100 ? Wave.BUSY : p / 100f;
+    } }), lp(-1, dp(20), 0, 18, 0, 0));
     box.button("Hide", null).button("Cancel", new Runnable() { public void run() { Installer.cancel("self"); } }).open();
     ui.post(new Runnable() { public void run() {
       if (!box.isShowing()) return;
       Integer p = Installer.prog.get("self"); long[] sz = Installer.size.get("self");
       if (p == null || isFinishing()) { box.dismiss(); return; }
       box.text("Updating Yunoball", p < 0 ? "Waiting to download…" : p > 100 ? "Installing…" : p + "%" + (sz == null ? "" : "  ·  " + Notes.mb(sz[0]) + " of " + Notes.mb(sz[1])));
-      fill.setScaleX(Math.max(0, Math.min(100, p)) / 100f);
       ui.postDelayed(this, 300);
     } });
   }
@@ -2114,7 +2134,14 @@ public class Main extends Activity {
     Intent i = getPackageManager().getLaunchIntentForPackage(pkg(a)); if (i == null) i = getPackageManager().getLeanbackLaunchIntentForPackage(pkg(a));
     try { if (i != null) startActivity(i); else toast("Can't open that one."); } catch (Exception e) { toast("Can't open that one."); }
   }
-  void uninstall(JSONObject a) { try { startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg(a)))); } catch (Exception e) { toast("Can't uninstall from here."); } }
+  void uninstall(JSONObject a) { uninstallPage(pkg(a)); }
+  /** Opens Android's own page for the app, where the person taps Uninstall. */
+  void uninstallPage(String pkg) {
+    try {
+      startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg)));
+      android.widget.Toast.makeText(this, "Tap Uninstall on this screen.", android.widget.Toast.LENGTH_LONG).show();
+    } catch (Exception e) { toast("Can't uninstall from here."); }
+  }
   void hideKb() { try { ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(rootF.getWindowToken(), 0); } catch (Exception e) { } }
   static InputStream open(String u) throws IOException {
     for (int hop = 0; hop < 6; hop++) {

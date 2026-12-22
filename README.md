@@ -75,7 +75,7 @@ Open-source apps are spread across app repositories and release pages, and keepi
 - **Works from the couch.** Remote, gamepad and keyboard are supported.
 
 <p align="center">
-  <img src="assets/stats.svg" width="100%" alt="3 built-in sources, 5 colour themes, links from 3 code hosts, Android 7.0 or newer">
+  <img src="assets/stats.svg" width="100%" alt="3 built-in sources, 6 colour themes, links from 3 code hosts, Android 7.0 or newer">
 </p>
 
 <p align="center">
@@ -92,7 +92,7 @@ Open-source apps are spread across app repositories and release pages, and keepi
   <tr>
     <td width="33%" align="center" valign="top"><img src="assets/icons/downloads.svg" width="68" height="68" alt=""><br><b>Install and update</b><br>Downloads and installs from inside the app.</td>
     <td width="33%" align="center" valign="top"><img src="assets/icons/blocking.svg" width="68" height="68" alt=""><br><b>Signing keys</b><br>Compare an app’s SHA-256 fingerprint.</td>
-    <td width="33%" align="center" valign="top"><img src="assets/icons/themes.svg" width="68" height="68" alt=""><br><b>5 themes</b><br>Mono, Brown, Cream, Green and Blue.</td>
+    <td width="33%" align="center" valign="top"><img src="assets/icons/themes.svg" width="68" height="68" alt=""><br><b>6 themes</b><br>Mono, Cocoa, Clay, Forest, Ocean and Yellow.</td>
   </tr>
   <tr>
     <td width="33%" align="center" valign="top"><img src="assets/icons/remote.svg" width="68" height="68" alt=""><br><b>TV ready</b><br>Visible focus and remote controls.</td>
@@ -192,9 +192,9 @@ Android 7.0 (API 24) and newer, on phones, tablets and Android TV. A touchscreen
 | Permission | Why |
 | --- | --- |
 | Internet and network state | Load sources, download apps, respect Wi-Fi only |
-| Install, update and delete packages | Install, update and uninstall apps you choose |
-| Query all packages | Know which listed apps you already have |
+| Request to install packages | Install and update apps you choose, after you allow it in Android |
 | Notifications | Download progress and ready updates |
+| Foreground service, wake lock, start at boot | Finish downloads and keep the update check running |
 
 <a id="privacy"></a>
 ## <img src="assets/icons/section-stored.svg" width="36" height="36" align="top"> Privacy

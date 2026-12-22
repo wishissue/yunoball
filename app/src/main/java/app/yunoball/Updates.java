@@ -60,7 +60,7 @@ public class Updates extends JobService {
   @Override public boolean onStartJob(final JobParameters job) {
     final SharedPreferences prefs = getSharedPreferences("y", 0);
     if (job.getJobId() == 2) { // the light job that keeps the widget fresh, and every couple of hours looks for updates too
-      Widgets.refreshAll(this);
+      Widgets.refreshNow(this);
       boolean metered = ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).isActiveNetworkMetered();
       boolean charging = ((android.os.BatteryManager) getSystemService(BATTERY_SERVICE)).isCharging();
       if (!prefs.getBoolean("autocheck", true) || System.currentTimeMillis() - prefs.getLong("lastcheck", 0) < 2 * 3600000L || !lightMayCheck(prefs.getBoolean("charging", false), prefs.getBoolean("bgany", false), metered, charging)) return false;
@@ -73,7 +73,7 @@ public class Updates extends JobService {
       try { // Yunoball's own new version: said once per release, the update card appears when the app is opened
         String tag = android.net.Uri.decode(Sources.webTag(Main.REPO));
         String mine = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-        if (Main.newer(tag, mine) && !tag.equals(prefs.getString("self_told", ""))) {
+        if (!Main.testBuild(Updates.this) && Main.newer(tag, mine) && !tag.equals(prefs.getString("self_told", ""))) {
           Notes.message(Updates.this, "Yunoball " + tag.replaceFirst("^[vV]", "") + " is ready. Open Yunoball to update.");
           prefs.edit().putString("self_told", tag).apply();
         }
@@ -83,7 +83,8 @@ public class Updates extends JobService {
         if (u.equals(Main.CATALOG)) try { Own.refresh(Updates.this); } catch (Exception e) { /* use the copy we have */ }
         Sources.refresh(u, Catalog.cacheOf(Updates.this, u), prefs);
       } catch (Exception e) { /* check against the saved copy */ }
-      java.util.List<JSONObject> apps = Catalog.load(Updates.this, prefs, urls, null);
+      // the same phone-or-TV filter as the screen: otherwise the widget counts listings the app never shows
+      java.util.List<JSONObject> apps = Main.fit(Catalog.load(Updates.this, prefs, urls, null), Main.tvMode(Updates.this, prefs));
       java.util.Map<String, PackageInfo> installed = new java.util.HashMap<>();
       for (PackageInfo p : getPackageManager().getInstalledPackages(0)) installed.put(p.packageName, p);
       java.util.Map<String, String> have = Match.find(Updates.this, prefs, apps, installed);
@@ -94,7 +95,7 @@ public class Updates extends JobService {
         String p = have.get(a.optString("id"));
         if (p != null && outdated(prefs, a, installed.get(p))) { found.add(a.optString("name")); ups.add(a); }
       }
-      Widgets.save(Updates.this, ups); prefs.edit().putLong("lastcheck", System.currentTimeMillis()).apply();
+      Widgets.save(Updates.this, ups, have); prefs.edit().putLong("lastcheck", System.currentTimeMillis()).apply();
       if (!found.isEmpty()) Notes.updates(Updates.this, found);
       jobFinished(job, false);
     } }.start();

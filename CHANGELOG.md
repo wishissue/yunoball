@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.28.0
+- Cocoa, Forest, Ocean and Yellow redone: near-white or charcoal pages, one muted accent and two pale companion colours.
+- Every theme has its own shape again: Forest's leaf is back, plus new ones for Cocoa, Ocean and Yellow.
+- In those four themes the updates card is a soft panel instead of a solid block of colour.
+- Featured cards take a gentler tint from their app icon.
+
+## 0.27.0
+- The widget and the app now agree about updates: skipped, pinned and already updated apps drop off the widget.
+- Cleaner widget: flat panels and slim bars instead of the waves along the bottom.
+- The Yellow theme now matches the icon.
+
+## 0.26.0
+**New face**
+- The yellow smiley is the app icon.
+- Six redone themes: Mono, Cocoa, Clay, Forest, Ocean and Yellow, with previews in Settings.
+
+**Widget**
+- Rebuilt around waves: tiles and downloads fill like liquid, with layouts for small, wide, tall and large sizes.
+- New "Match app" look (the default) follows your theme. Pick again if you had chosen another look.
+
+**Speed**
+- The widget is drawn in the background, so tapping Get or Cancel no longer waits for it.
+- Unchanged widgets and resting waves are no longer redrawn.
+
+## 0.25.0
+**Fewer permissions**
+- Yunoball no longer asks to see every app on your phone, or to delete apps. It only sees apps you can open or switch on, so a few apps with no icon may not be recognised as installed.
+- Uninstall now opens Android's own app page, where you tap Uninstall.
+- Built for Android 16.
+- "Update all" from a notification or another app always asks first.
+
+**Looks**
+- Wave progress on the install buttons, the Updates card and the Yunoball update window.
+
 ## 0.24.2
 **Updates**
 - Yunoball checks for its own update each time you open it.

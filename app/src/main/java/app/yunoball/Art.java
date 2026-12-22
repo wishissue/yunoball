@@ -6,8 +6,8 @@ import java.util.List;
 
 /**
  * Draws the Live widget. The whole widget is one picture painted at the exact size the launcher gives it, so it never
- * stretches or squeezes. Everything is in dp. Shapes and type follow Material 3 Expressive: big soft containers,
- * scalloped "cookie" shapes, wavy progress, and bold display numbers.
+ * stretches or squeezes. Everything is in dp. Flat Material surfaces, big type, slim rounded bars; a download is
+ * the same wave line the app uses.
  */
 final class Art {
   /** What the widget is about right now. */
@@ -26,7 +26,7 @@ final class Art {
       return "Battery " + battery + " percent, memory " + ram + " percent used, storage " + disk + " percent used";
     }
   }
-  /** One colour set. a = the main shape, b = the second shape, tile = quiet panels. */
+  /** One colour set. a = accent, b = a soft accent, tile = quiet panels. */
   static final class Look { int bg, fg, dim, a, onA, b, tile; }
 
   private static Typeface bagel, bold, extra, medium;
@@ -44,7 +44,7 @@ final class Art {
   /** Paints one widget of wdp x hdp (dp) and returns the picture. */
   static Bitmap render(Context ctx, float wdp, float hdp, Look look, State s) {
     fonts(ctx);
-    wdp = Math.max(110, wdp); hdp = Math.max(110, hdp);
+    wdp = Math.max(110, wdp); hdp = Math.max(100, hdp);
     float u = Math.min(ctx.getResources().getDisplayMetrics().density, 900f / wdp);
     Bitmap b = Bitmap.createBitmap(Math.max(1, Math.round(wdp * u)), Math.max(1, Math.round(hdp * u)), Bitmap.Config.ARGB_8888);
     Canvas cv = new Canvas(b); cv.scale(u, u);
@@ -53,106 +53,125 @@ final class Art {
   }
 
   private void draw(Context ctx, State s) {
-    Path box = new Path(); box.addRoundRect(new RectF(0, 0, W, H), 28, 28, Path.Direction.CW);
-    c.save(); c.clipPath(box);
+    c.save(); c.clipPath(round(0, 0, W, H, 28));
     p.setStyle(Paint.Style.FILL); p.setColor(k.bg); c.drawRect(0, 0, W, H, p);
-    // a big soft shape peeking in from the corner gives every state some life
-    p.setColor(alpha(k.b, .55f)); c.drawPath(cookie(W - 8, H * .08f, Math.min(H, W) * .62f, 8, .07f, 14), p);
-    boolean wide = W >= 200, tall = H >= 190;
-    if (s.kind == State.DOWNLOAD) { if (wide) downloadWide(s); else downloadSmall(s); }
-    else if (s.kind == State.UPDATES) { if (wide) updatesWide(ctx, s, tall); else updatesSmall(s); }
-    else { if (wide && tall) idleGrid(s); else if (wide) idleRow(s); else idleSmall(s); }
+    if (s.kind == State.DOWNLOAD) download(s);
+    else if (s.kind == State.UPDATES) updates(ctx, s);
+    else idle(s);
     c.restore();
   }
 
   // ---------------------------------------------------------------- download
-  private void downloadSmall(State s) {
-    float R = Math.min(W - 36, H - (H >= 135 ? 62 : 36)) / 2f, cx = W / 2f, cy = H >= 135 ? 16 + R : H / 2f;
-    wavyRing(cx, cy, R, s.frac, 9);
-    text(s.waiting ? "…" : Math.round(s.frac * 100) + "%", cx, cy, R * .62f, Art.bagel, k.fg, Paint.Align.CENTER, R * 1.5f);
-    if (H >= 135) text(s.name, cx, H - 20, 12.5f, bold, k.dim, Paint.Align.CENTER, W - 28);
-  }
-  private void downloadWide(State s) {
-    float size = Math.min(H - 28, 96), cx = 16 + size / 2f, cy = H / 2f;
-    p.setStyle(Paint.Style.FILL); p.setColor(k.a); c.drawPath(cookie(cx, cy, size / 2f, 9, .06f, 4), p);
-    text(s.waiting ? "…" : Math.round(s.frac * 100) + "%", cx, cy, size * .3f, bagel, k.onA, Paint.Align.CENTER, size * .72f);
-    float x = 16 + size + 18, w = W - x - 18;
-    text(s.name, x, cy - Math.min(24, H * .2f), 19, extra, k.fg, Paint.Align.LEFT, w);
-    wavyBar(x, cy + 2, w, s.frac, 9);
-    text(s.line + (s.others > 0 ? "  ·  +" + s.others : ""), x, cy + Math.min(26, H * .22f), 12.5f, medium, k.dim, Paint.Align.LEFT, w);
+  private void download(State s) {
+    float phase = (System.currentTimeMillis() % 2400) / 2400f, level = s.waiting ? 0 : s.frac;
+    String pct = s.waiting ? "…" : Math.round(s.frac * 100) + "%";
+    if (W < 200) {
+      text(pct, W / 2, H * .42f, Math.min(W, H) * .28f, bagel, k.fg, Paint.Align.CENTER, W - 24);
+      waveLine(18, H >= 130 ? H - 46 : H - 22, W - 36, level, phase);
+      if (H >= 130) text(s.name, W / 2, H - 22, 13, bold, k.dim, Paint.Align.CENTER, W - 24);
+    } else {
+      float size = Math.max(26, Math.min(56, H * .28f));
+      text(s.name, 20, H < 140 ? 24 : 30, 18, extra, k.fg, Paint.Align.LEFT, W - 40);
+      text(s.line + (s.others > 0 ? "  ·  +" + s.others : ""), 20, H < 140 ? 46 : 54, 12.5f, medium, k.dim, Paint.Align.LEFT, W - 40);
+      if (H < 140) { waveLine(20, H - 28, W - 40 - 62, level, phase); text(pct, W - 20, H - 28, 22, bagel, k.fg, Paint.Align.RIGHT, 56); }
+      else { text(pct, 20, H - 46 - size * .5f, size, bagel, k.fg, Paint.Align.LEFT, W - 40); waveLine(20, H - 28, W - 40, level, phase); }
+    }
   }
 
   // ---------------------------------------------------------------- updates
-  private void updatesSmall(State s) {
-    float size = Math.min(W - 40, H - (H >= 135 ? 56 : 28)), cx = W / 2f, cy = 14 + size / 2f - (H >= 135 ? 0 : -(H - 28 - size) / 2f);
-    if (H < 135) cy = H / 2f;
-    p.setStyle(Paint.Style.FILL); p.setColor(k.a); c.drawPath(cookie(cx, cy, size / 2f, 9, .06f, 4), p);
-    text(String.valueOf(s.count), cx, cy, size * .46f, bagel, k.onA, Paint.Align.CENTER, size * .8f);
-    if (H >= 135) text(s.count == 1 ? "app to update" : "apps to update", cx, H - 20, 12.5f, bold, k.fg, Paint.Align.CENTER, W - 24);
-  }
-  private void updatesWide(Context ctx, State s, boolean tall) {
-    float size = Math.min(tall ? 84 : H - 28, 96), cx = 16 + size / 2f, cy = tall ? 16 + size / 2f : H / 2f;
-    p.setStyle(Paint.Style.FILL); p.setColor(k.a); c.drawPath(cookie(cx, cy, size / 2f, 9, .06f, 4), p);
-    arrowUp(cx, cy, size * .26f, k.onA);
-    float x = 16 + size + 18, w = W - x - 62;
-    text(s.count == 1 ? "1 app" : s.count + " apps", x, cy - 12, 27, bagel, k.fg, Paint.Align.LEFT, w);
-    text(s.count == 1 ? "needs an update" : "need an update", x, cy + 15, 14.5f, bold, k.dim, Paint.Align.LEFT, w);
-    if (!tall && s.names.length > 0 && H >= 130) text(join(s.names, 3, s.count), x, cy + 38, 12, medium, k.dim, Paint.Align.LEFT, w);
-    // a quiet chevron says "tap me" without being a button
-    p.setColor(k.b); c.drawCircle(W - 34, cy, 18, p);
-    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3); p.setColor(k.fg);
-    Path ch = new Path(); ch.moveTo(W - 38, cy - 7); ch.lineTo(W - 30, cy); ch.lineTo(W - 38, cy + 7); c.drawPath(ch, p); p.setStyle(Paint.Style.FILL);
+  private void updates(Context ctx, State s) {
+    boolean wide = W >= 200, tall = H >= 190;
+    String apps = s.count == 1 ? "app to update" : "apps to update";
+    if (!wide) {
+      float size = Math.min(W, H) * .42f;
+      text(String.valueOf(s.count), W / 2, H * .44f, size, bagel, k.fg, Paint.Align.CENTER, W - 24);
+      text(s.count == 1 ? "update" : "updates", W / 2, H - 22, 13, extra, k.fg, Paint.Align.CENTER, W - 24);
+      return;
+    }
+    float head = tall ? 44 : H / 2 - (H >= 130 ? 10 : 0), size = tall ? 44 : Math.min(56, H * .42f);
+    String n = String.valueOf(s.count);
+    p.setTypeface(bagel); p.setTextSize(size); float nw = Math.min(W * .34f, p.measureText(n));
+    text(n, 20, head, size, bagel, k.fg, Paint.Align.LEFT, W * .34f);
+    float x = 20 + nw + 14, room = W - x - 66;
+    text(apps, x, head - 10, 17, extra, k.fg, Paint.Align.LEFT, room);
+    text("Tap to review", x, head + 12, 12.5f, medium, k.dim, Paint.Align.LEFT, room);
+    p.setStyle(Paint.Style.FILL); p.setColor(k.a); c.drawPath(cookie(W - 38, head, 23, 9, .07f, 0), p);
+    arrowUp(W - 38, head, 8, k.onA);
     if (tall) {
-      float y = 16 + size + 16;
-      for (int i = 0; i < Math.min(3, s.names.length) && y + 30 <= H - 10; i++, y += 36) {
-        p.setColor(k.tile); c.drawRoundRect(new RectF(16, y, W - 16, y + 30), 15, 15, p);
-        Bitmap ic = Widgets.icon(ctx, s.keys[i], s.names[i], 48);
-        c.drawBitmap(ic, null, new RectF(22, y + 4, 44, y + 26), p);
-        text(s.names[i], 54, y + 15, 13.5f, bold, k.fg, Paint.Align.LEFT, W - 80);
+      float y = 82;
+      for (int i = 0; i < s.names.length && y + 38 <= H - 12; i++, y += 44) {
+        p.setStyle(Paint.Style.FILL); p.setColor(k.tile); c.drawRoundRect(new RectF(14, y, W - 14, y + 38), 19, 19, p);
+        c.drawBitmap(Widgets.icon(ctx, s.keys[i], s.names[i], 56), null, new RectF(22, y + 6, 48, y + 32), p);
+        text(s.names[i], 58, y + 19, 14, bold, k.fg, Paint.Align.LEFT, W - 86);
       }
+    } else if (H >= 130) {
+      float y = H - 22, ix = 20;
+      for (int i = 0; i < s.names.length; i++, ix += 30) c.drawBitmap(Widgets.icon(ctx, s.keys[i], s.names[i], 56), null, new RectF(ix, y - 12, ix + 24, y + 12), p);
+      if (s.count > s.names.length) text("+" + (s.count - s.names.length), ix + 4, y, 13, extra, k.fg, Paint.Align.LEFT, 60);
     }
   }
 
   // ---------------------------------------------------------------- idle: how the phone is doing
-  private void idleSmall(State s) {
-    float R = Math.min(W - 36, H - (H >= 135 ? 62 : 36)) / 2f, cx = W / 2f, cy = H >= 135 ? 16 + R : H / 2f;
-    ring(cx, cy, R, s.battery < 0 ? 0 : s.battery / 100f, 9, k.a);
-    text(s.battery < 0 ? "–" : s.battery + "%", cx, cy, R * .6f, bagel, k.fg, Paint.Align.CENTER, R * 1.5f);
-    if (H >= 135) text(s.charging ? "Charging" : "Battery", cx, H - 20, 12.5f, bold, k.dim, Paint.Align.CENTER, W - 28);
-  }
-  private void idleRow(State s) {
-    float pad = 12, gap = 8, tw = (W - 2 * pad - 2 * gap) / 3f, th = H - 2 * pad;
-    tile(pad, pad, tw, th, s.battery < 0 ? 0 : s.battery, s.charging ? "Charging" : "Battery", "", k.a, false);
-    tile(pad + tw + gap, pad, tw, th, s.ram, "Memory", "", k.b == k.bg ? k.a : k.fg, false);
-    tile(pad + 2 * (tw + gap), pad, tw, th, s.disk, "Storage", "", k.a, false);
-  }
-  private void idleGrid(State s) {
-    float pad = 12, gap = 8, tw = (W - 2 * pad - gap) / 2f, th = (H - 2 * pad - gap) / 2f;
-    tile(pad, pad, tw, th, s.battery < 0 ? 0 : s.battery, s.charging ? "Charging" : "Battery", s.tempC >= 0 ? Math.round(s.tempC) + "° " + (s.tempC >= 40 ? "warm" : "cool") : "", k.a, true);
-    tile(pad + tw + gap, pad, tw, th, s.ram, "Memory", s.ramSub, k.fg, true);
-    tile(pad, pad + th + gap, tw, th, s.disk, "Storage", s.diskSub, k.fg, true);
-    tile(pad + tw + gap, pad + th + gap, tw, th, -1, "Uptime", s.uptime, k.a, true);
-  }
-  /** One stat panel. pct < 0 shows the sub text as the value instead of a ring. */
-  private void tile(float x, float y, float w, float h, int pct, String label, String sub, int ring, boolean horizontal) {
-    p.setStyle(Paint.Style.FILL); p.setColor(k.tile); c.drawRoundRect(new RectF(x, y, x + w, y + h), 22, 22, p);
-    if (horizontal && w > h * 1.25f) {
-      float d = Math.min(h - 20, 58), cx = x + 12 + d / 2f, cy = y + h / 2f;
-      if (pct >= 0) { ring(cx, cy, d / 2f - 4, pct / 100f, 6, ring); text(pct + "%", cx, cy, d * .23f, bagel, k.fg, Paint.Align.CENTER, d * .6f); }
-      else { p.setColor(k.b); c.drawPath(cookie(cx, cy, d / 2f - 2, 8, .07f, 3), p); text(sub.isEmpty() ? "–" : sub.split(" ")[0], cx, cy, d * .24f, bagel, k.fg, Paint.Align.CENTER, d * .8f); }
-      float tx = x + 12 + d + 12, tw = w - (tx - x) - 10;
-      text(label, tx, cy - (sub.isEmpty() || pct < 0 ? 0 : 9), 15, extra, k.fg, Paint.Align.LEFT, tw);
-      if (!sub.isEmpty() && pct >= 0) text(sub, tx, cy + 11, 12, medium, k.dim, Paint.Align.LEFT, tw);
-      else if (pct < 0 && sub.contains(" ")) text(sub.substring(sub.indexOf(' ') + 1), tx, cy + 15, 12, medium, k.dim, Paint.Align.LEFT, tw);
-      return;
+  private void idle(State s) {
+    float pad = 10, gap = 8;
+    String bat = s.charging ? "Charging" : "Battery";
+    String batSub = s.tempC >= 0 ? Math.round(s.tempC) + "°C" : "";
+    float level = s.battery < 0 ? 0 : s.battery / 100f;
+    String batVal = s.battery < 0 ? "–" : s.battery + "%";
+    if (W < 200 && H < 220) { // one tile is the whole widget
+      tile(0, 0, W, H, 28, level, bat, batVal, batSub);
+    } else if (W < 200) {
+      float th = (H - 2 * pad - 2 * gap) / 3;
+      tile(pad, pad, W - 2 * pad, th, 20, level, bat, batVal, "");
+      tile(pad, pad + th + gap, W - 2 * pad, th, 20, s.ram / 100f, "Memory", s.ram + "%", "");
+      tile(pad, pad + 2 * (th + gap), W - 2 * pad, th, 20, s.disk / 100f, "Storage", s.disk + "%", "");
+    } else if (H < 190) {
+      int cols = W >= 340 ? 4 : 3; float tw = (W - 2 * pad - (cols - 1) * gap) / cols, th = H - 2 * pad;
+      tile(pad, pad, tw, th, 20, level, bat, batVal, batSub);
+      tile(pad + tw + gap, pad, tw, th, 20, s.ram / 100f, "Memory", s.ram + "%", s.ramSub);
+      tile(pad + 2 * (tw + gap), pad, tw, th, 20, s.disk / 100f, "Storage", s.disk + "%", s.diskSub);
+      if (cols == 4) tile(pad + 3 * (tw + gap), pad, tw, th, 20, -1, "Uptime", s.uptime, "");
+    } else {
+      float tw = (W - 2 * pad - gap) / 2, th = (H - 2 * pad - gap) / 2;
+      tile(pad, pad, tw, th, 22, level, bat, batVal, batSub);
+      tile(pad + tw + gap, pad, tw, th, 22, s.ram / 100f, "Memory", s.ram + "%", s.ramSub);
+      tile(pad, pad + th + gap, tw, th, 22, s.disk / 100f, "Storage", s.disk + "%", s.diskSub);
+      tile(pad + tw + gap, pad + th + gap, tw, th, 22, -1, "Uptime", s.uptime, "since restart");
     }
-    float d = Math.min(w - 18, h - 34), cx = x + w / 2f, cy = y + 8 + d / 2f;
-    ring(cx, cy, d / 2f - 4, pct / 100f, 5.5f, ring);
-    text(pct + "%", cx, cy, d * .23f, bagel, k.fg, Paint.Align.CENTER, d * .6f);
-    text(label, cx, y + h - 13, 11.5f, bold, k.dim, Paint.Align.CENTER, w - 10);
+  }
+  /** A flat panel: name on top, the number, and a slim bar. level < 0 means there is nothing to measure. */
+  private void tile(float x, float y, float w, float h, float r, float level, String label, String value, String sub) {
+    p.setStyle(Paint.Style.FILL); p.setColor(k.tile); c.drawRoundRect(new RectF(x, y, x + w, y + h), r, r, p);
+    float in = Math.max(10, Math.min(16, w * .12f)), size = Math.max(16, Math.min(Math.min(h * .27f, w * .28f), 48));
+    boolean showSub = !sub.isEmpty() && h >= 96;
+    text(label, x + in, y + in + 6, 12.5f, bold, k.dim, Paint.Align.LEFT, w - 2 * in);
+    float bar = y + h - in - 3, by = bar - 3 - size * .5f - (showSub ? 18 : 6);
+    text(value, x + in, by, size, bagel, k.fg, Paint.Align.LEFT, w - 2 * in);
+    if (showSub) text(sub, x + in, bar - 14, 11, medium, k.dim, Paint.Align.LEFT, w - 2 * in);
+    if (level >= 0) bar(x + in, bar, w - 2 * in, level);
   }
 
   // ---------------------------------------------------------------- shapes
+  private static Path round(float x, float y, float w, float h, float r) {
+    Path path = new Path(); path.addRoundRect(new RectF(x, y, x + w, y + h), r, r, Path.Direction.CW); return path;
+  }
+  private void line(float x1, float x2, float y, int color) {
+    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(6); p.setColor(color); c.drawLine(x1, y, x2, y, p); p.setStyle(Paint.Style.FILL);
+  }
+  /** A rounded progress bar. */
+  private void bar(float x, float y, float w, float level) {
+    line(x + 3, x + w - 3, y, alpha(k.fg, .12f));
+    if (level > 0) line(x + 3, x + 3 + (w - 6) * Math.min(1, level), y, k.a);
+  }
+  /** The app's download line: the finished part waves, the rest is a flat track. */
+  private void waveLine(float x, float y, float w, float level, float phase) {
+    float start = x + 3, end = start + (w - 6) * Math.max(0, Math.min(1, level));
+    if (end + 9 < x + w - 3) line(level > 0 ? end + 9 : start, x + w - 3, y, alpha(k.fg, .12f));
+    if (level <= 0) return;
+    Path path = new Path(); path.moveTo(start, y + 4 * (float) Math.sin(-phase * 2 * Math.PI));
+    for (float at = start; at < end; ) { at = Math.min(end, at + 2); path.lineTo(at, y + 4 * (float) Math.sin(((at - start) / 28 - phase) * 2 * Math.PI)); }
+    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(5); p.setColor(k.a); c.drawPath(path, p); p.setStyle(Paint.Style.FILL);
+  }
   /** A scalloped circle with n soft bumps: the "cookie". */
   static Path cookie(float cx, float cy, float R, int n, float amp, float rot) {
     Path path = new Path();
@@ -163,42 +182,17 @@ final class Art {
     }
     path.close(); return path;
   }
-  private void ring(float cx, float cy, float R, float f, float stroke, int color) {
-    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(stroke); p.setColor(k.b); c.drawCircle(cx, cy, R, p);
-    if (f > 0) { p.setColor(color); c.drawArc(new RectF(cx - R, cy - R, cx + R, cy + R), -90, 360f * Math.min(1f, f), false, p); }
-    p.setStyle(Paint.Style.FILL);
-  }
-  /** Progress as a ring whose finished part gently waves. */
-  private void wavyRing(float cx, float cy, float R, float f, float stroke) {
-    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(stroke); p.setColor(k.b); c.drawCircle(cx, cy, R, p);
-    if (f > 0) {
-      Path a = new Path(); float sweep = 360f * Math.min(1f, f); int steps = Math.max(2, (int) sweep);
-      for (int i = 0; i <= steps; i++) {
-        double ang = Math.toRadians(-90 + sweep * i / steps), r = R + 2.2 * Math.sin(Math.toRadians(-90 + sweep * i / steps) * 14);
-        float x = (float) (cx + r * Math.cos(ang)), y = (float) (cy + r * Math.sin(ang));
-        if (i == 0) a.moveTo(x, y); else a.lineTo(x, y);
-      }
-      p.setColor(k.a); c.drawPath(a, p);
-    }
-    p.setStyle(Paint.Style.FILL);
-  }
-  /** Linear progress: the finished part waves, the rest is a calm line ending in a dot. */
-  private void wavyBar(float x, float y, float w, float f, float stroke) {
-    float done = Math.max(0, Math.min(1, f)) * (w - stroke), end = x + stroke / 2f + done;
-    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(stroke);
-    p.setColor(k.b); c.drawLine(Math.min(x + w - stroke / 2f, end + 8), y, x + w - stroke / 2f, y, p);
-    if (done > 0) {
-      Path a = new Path(); a.moveTo(x + stroke / 2f, y);
-      for (float px = 0; px <= done; px += 2) a.lineTo(x + stroke / 2f + px, y + 2.2f * (float) Math.sin(px / 3.6f));
-      p.setColor(k.a); c.drawPath(a, p);
-    }
-    p.setStyle(Paint.Style.FILL); p.setColor(k.a); c.drawCircle(x + w - stroke / 2f, y, 2.5f, p);
-  }
   private void arrowUp(float cx, float cy, float s, int color) {
-    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Math.max(4, s * .34f)); p.setColor(color);
+    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Math.max(3, s * .36f)); p.setColor(color);
     c.drawLine(cx, cy + s, cx, cy - s, p);
     Path h = new Path(); h.moveTo(cx - s * .85f, cy - s * .15f); h.lineTo(cx, cy - s); h.lineTo(cx + s * .85f, cy - s * .15f); c.drawPath(h, p);
     p.setStyle(Paint.Style.FILL);
+  }
+  /** A small rounded label ending at (right, middle cy). */
+  private void pill(String s, float right, float cy) {
+    p.setTypeface(bold); p.setTextSize(12); float w = p.measureText(s) + 20;
+    p.setStyle(Paint.Style.FILL); p.setColor(k.tile); c.drawRoundRect(new RectF(right - w, cy - 13, right, cy + 13), 13, 13, p);
+    text(s, right - w / 2, cy, 12, bold, k.fg, Paint.Align.CENTER, w - 12);
   }
 
   // ---------------------------------------------------------------- text
@@ -213,10 +207,6 @@ final class Art {
   private String TextUtilsEllipsize(String s, float maxW) {
     int n = s.length(); while (n > 1 && p.measureText(s, 0, n) + p.measureText("…") > maxW) n--;
     return s.substring(0, n) + "…";
-  }
-  private static String join(String[] a, int max, int total) {
-    StringBuilder b = new StringBuilder(); for (int i = 0; i < Math.min(max, a.length); i++) { if (i > 0) b.append(", "); b.append(a[i]); }
-    if (total > max) b.append(" +").append(total - max); return b.toString();
   }
   private static int alpha(int color, float a) { return (color & 0x00FFFFFF) | ((int) (255 * a) << 24); }
 }
